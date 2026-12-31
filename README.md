@@ -115,3 +115,20 @@ cp -R data/series data/manifest.json "$stage/"
 uv run --frozen python -m builder.cash_export "$stage"
 node scripts/check_cash.mjs "$stage"
 ```
+
+### 첫 화면 빌드
+
+Pages는 `scripts/build_dashboard.mjs`로 시세, 차트 검사에 쓰는 최근 관측값, 뉴스 미리보기 12건, CSS와 실행 코드를 HTML에 넣습니다. 글꼴은 설치된 폰트를 사용합니다. 첫 화면 이후 `data/feed.json`에서 전체 기사와 재고 이벤트를 불러오며, 실패하면 manifest에 있는 최근 2개 연도의 Parquet를 조회합니다. 장기 차트와 엑셀은 별도 모듈에서 Parquet를 해석합니다.
+
+배포와 같은 첫 화면을 로컬에서 확인하려면 프로젝트 루트에서 다음 명령을 실행합니다. `/site/`를 직접 열면 기존 개발용 경로로 Parquet를 읽습니다.
+
+```bash
+npm ci --ignore-scripts
+stage=$(mktemp -d)
+mkdir "$stage/data"
+cp -R data/series data/news data/events data/manifest.json "$stage/data/"
+cp site/*.svg site/*.png "$stage/"
+uv run --frozen python -m builder.cash_export "$stage/data"
+node scripts/build_dashboard.mjs "$stage"
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$stage"
+```

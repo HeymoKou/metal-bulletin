@@ -6,6 +6,7 @@ on:
     paths:
       - 'site/**'
       - 'scripts/check_cash.mjs'
+      - 'scripts/build_dashboard.mjs'
       - 'data/**'
       - '.github/workflows/**'
       - 'builder/**'
@@ -58,26 +59,14 @@ jobs:
       - name: Build site bundle
         run: |
           mkdir -p _site
-          cp site/*.html site/*.js site/*.css site/*.png site/*.svg _site/
+          # Keep the source modules available to previously cached HTML.
+          cp site/*.js site/*.css site/*.png site/*.svg _site/
+          sed -i "s|'../data'|'./data'|" _site/config.js
           mkdir -p _site/data
           cp -R data/* _site/data/
           uv run --frozen python -m builder.cash_export _site/data
           node scripts/check_cash.mjs _site/data
-
-      - name: Patch DATA_BASE for Pages root
-        run: |
-          # Pages serves at /<repo>/ — site source uses '../data' (works when site/ is a subdir).
-          # In the bundled root layout, JS sits at /, data at /data → flip to './data'.
-          # Single source: site/config.js exports DATA_BASE — patch only this one file.
-          sed -i "s|export const DATA_BASE = '../data';|export const DATA_BASE = './data';|" _site/config.js
-
-      # Keep the entry point, local imports and styles on the same revision.
-      # Data-only commits reuse the cached frontend.
-      - name: Version frontend assets
-        run: |
-          revision=$(git rev-parse HEAD:site)
-          sed -i -E "s@([a-zA-Z0-9_-]+\.(js|css))\"@\1?v=${revision}\"@g" _site/index.html
-          sed -i -E "s|(from '\./[a-zA-Z0-9_-]+\.js)'|\1?v=${revision}'|g" _site/*.js
+          node scripts/build_dashboard.mjs _site
 
       - uses: actions/configure-pages@v5
 

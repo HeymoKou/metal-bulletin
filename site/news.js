@@ -1,8 +1,6 @@
 // News integration — drawer + chart markers + tweaks
 // Reads data/news/{year}.parquet, data/events/{year}.parquet via hyparquet.
-import { parquetReadObjects } from 'https://cdn.jsdelivr.net/npm/hyparquet@1.25.6/+esm';
-import { compressors } from 'https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.1/+esm';
-import { DATA_BASE } from './config.js';
+import { DATA_BASE, readParquet } from './config.js';
 
 const TWEAKS_KEY = 'desk.tweaks';
 const SEEN_KEY = 'desk.lastSeenAt';
@@ -46,70 +44,39 @@ function dateToISO(v) {
   return String(v);
 }
 
-async function loadParquet(url) {
-  const resp = await fetch(url, { cache: 'no-cache' });
-  if (!resp.ok) throw Object.assign(new Error(`fetch ${url}: ${resp.status}`), { status: resp.status });
-  const buf = await resp.arrayBuffer();
-  return await parquetReadObjects({ file: buf, compressors });
-}
-
-function thisYear() { return new Date().getFullYear(); }
-
-const loadedYears = new Set();
-
-export async function loadNews(strict = false) {
-  const years = [thisYear(), thisYear() - 1];
-  const out = [];
-  for (const y of years) {
-    try {
-      const rows = await loadParquet(`${DATA_BASE}/news/${y}.parquet`);
-      for (const r of rows) {
-        out.push({
-          date: dateToISO(r.date),
-          fetchedAt: r.fetched_at == null ? null : new Date(r.fetched_at).toISOString(),
-          source: r.source,
-          url: r.url,
-          urlHash: r.url_hash,
-          title: r.title_ko || r.title,
-          titleEn: r.title,
-          summary: r.summary_ko,
-          metals: Array.isArray(r.metals) ? r.metals : [],
-          sentiment: r.sentiment ?? 0,
-          eventType: r.event_type || 'other',
-          confidence: r.confidence ?? 0,
-          lang: r.lang,
-        });
-      }
-      loadedYears.add(y);
-    } catch (e) {
-      if (strict && (e.status !== 404 || loadedYears.has(y))) throw e;
-    }
+// Shared by the offline Pages build and the browser's Parquet fallback.
+export async function readFeed(manifest, read = path => readParquet(`${DATA_BASE}/${path}`)) {
+  async function rows(kind) {
+    const years = [...manifest[kind].available_years].sort((a, b) => b - a).slice(0, 2);
+    return (await Promise.all(years.map(y => read(`${kind}/${y}.parquet`)))).flat();
   }
-  if (strict && !out.length) throw new Error('Empty news response');
-  out.sort((a, b) => b.date.localeCompare(a.date) || (b.fetchedAt || '').localeCompare(a.fetchedAt || ''));
-  return out;
-}
-
-export async function loadEvents() {
-  const years = [thisYear(), thisYear() - 1];
-  const out = [];
-  for (const y of years) {
-    try {
-      const rows = await loadParquet(`${DATA_BASE}/events/${y}.parquet`);
-      for (const r of rows) {
-        out.push({
-          date: dateToISO(r.date),
-          type: r.type,
-          metal: r.metal,
-          magnitude: r.magnitude,
-          title: r.title,
-          url: r.url,
-          source: r.source,
-        });
-      }
-    } catch {}
-  }
-  return out;
+  const [articles, inventory] = await Promise.all([rows('news'), rows('events')]);
+  const news = articles.map(r => ({
+    date: dateToISO(r.date),
+    fetchedAt: r.fetched_at == null ? null : new Date(r.fetched_at).toISOString(),
+    source: r.source,
+    url: r.url,
+    urlHash: r.url_hash,
+    title: r.title_ko || r.title,
+    titleEn: r.title,
+    summary: r.summary_ko,
+    metals: Array.isArray(r.metals) ? r.metals : [],
+    sentiment: r.sentiment ?? 0,
+    eventType: r.event_type || 'other',
+    confidence: r.confidence ?? 0,
+    lang: r.lang,
+  }));
+  news.sort((a, b) => b.date.localeCompare(a.date) || (b.fetchedAt || '').localeCompare(a.fetchedAt || ''));
+  const events = inventory.map(r => ({
+    date: dateToISO(r.date),
+    type: r.type,
+    metal: r.metal,
+    magnitude: r.magnitude,
+    title: r.title,
+    url: r.url,
+    source: r.source,
+  }));
+  return { news, events };
 }
 
 // Filter: 현재 metal + macro 함께 (macro = 메탈 미지정 or 다중 메탈)

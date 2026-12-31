@@ -1,16 +1,13 @@
 // LME Non-Ferrous Desk — vanilla JS (serverless GitHub Pages)
-// Data: Apache Parquet via hyparquet (ESM, ~25KB, no WASM)
-// Pinned exact versions to remove auto-upgrade supply-chain risk.
-import { parquetReadObjects } from 'https://cdn.jsdelivr.net/npm/hyparquet@1.25.6/+esm';
-import { compressors } from 'https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.1/+esm';
+// Pages embeds the latest quotes. Historical Parquet loads on demand.
 import {
-  loadNews, loadEvents, loadTweaks, saveTweaks, lastSeenAt, markSeen,
+  readFeed, loadTweaks, saveTweaks, lastSeenAt, markSeen,
   unseenCount, chartMarkersFor, filterForMetal,
   renderBell, renderDrawer, renderTweaksGear, renderTweaksPanel,
   bindDrawer, bindTweaks, newsConstants,
 } from './news.js';
 import { bindExcel } from './excel.js';
-import { DATA_BASE } from './config.js';
+import { DATA_BASE, readParquet } from './config.js';
 
 // Metal metadata is sourced from data/manifest.json (single source of truth).
 // These are populated in init() after manifest loads; modules use them via closures.
@@ -84,10 +81,7 @@ let CACHE_BUST = '';
 
 async function loadParquet(url) {
   const u = CACHE_BUST ? `${url}${url.includes('?') ? '&' : '?'}v=${CACHE_BUST}` : url;
-  const resp = await fetch(u, { cache: 'no-cache' });
-  if (!resp.ok) throw new Error(`fetch ${u}: ${resp.status}`);
-  const buf = await resp.arrayBuffer();
-  return await parquetReadObjects({ file: buf, compressors });
+  return readParquet(u);
 }
 
 // --- Series helpers (work on nested entries) ---
@@ -786,7 +780,11 @@ function bindOverview(app, manifest, metals, minors, news, tweaks) {
   renderCards();
   renderFocus();
   refreshNews();
-  return { refreshNews, filter: () => related ? selected : null };
+  return {
+    refreshNews,
+    refreshSearch: () => { if (!results.hidden) search(); },
+    filter: () => related ? selected : null,
+  };
 }
 
 // --- Expanded chart overlay ---
@@ -997,60 +995,70 @@ async function loadFullSeries(metal, manifest) {
   return { data, missing: years.filter((_, i) => !chunks[i]?.length) };
 }
 
-async function loadAll() {
-  const manifest = await fetch(`${DATA_BASE}/manifest.json`, { cache: 'no-cache' }).then(r => r.json());
+function unpackPrices({ latest, history }) {
+  const columns = Object.entries(history);
+  return [unflatten(latest), ...history.date.map((_, i) =>
+    unflatten(Object.fromEntries(columns.map(([key, values]) => [key, values[i]]))))];
+}
+
+async function loadAll(snapshot) {
+  const manifest = snapshot?.manifest ?? await fetch(`${DATA_BASE}/manifest.json`, { cache: 'no-cache' }).then(r => r.json());
   CACHE_BUST = manifest.last_updated || '';
-  // Populate module-level metal metadata from manifest.
   METALS = manifest.metals;
   METAL_ORDER = Object.keys(METALS);
   MINOR_METALS = manifest.minor_metals || {};
   MINOR_ORDER = Object.keys(MINOR_METALS);
 
-  const latestArr = await Promise.all(METAL_ORDER.map(m =>
-    loadLatest(m).catch(err => { console.warn(`load ${m}:`, err); return []; })
-  ));
-  const metals = {};
-  METAL_ORDER.forEach((m, i) => {
-    metals[m] = {
-      metal: m,
-      symbol: METALS[m].symbol,
-      unit: METALS[m].unit,
-      data: latestArr[i],
-    };
-  });
-
-  const minors = {};
-  if (MINOR_ORDER.length) {
-    const minorArr = await Promise.all(MINOR_ORDER.map(m =>
-      loadMinorLatest(m).catch(err => { console.warn(`minor load ${m}:`, err); return []; })
-    ));
-    MINOR_ORDER.forEach((m, i) => {
-      minors[m] = {
-        metal: m,
-        symbol: MINOR_METALS[m].symbol,
-        unit: MINOR_METALS[m].unit,
-        data: minorArr[i],
-      };
-    });
+  async function series(metadata, load) {
+    return Object.fromEntries(await Promise.all(Object.entries(metadata).map(async ([metal, meta]) => {
+      let data;
+      if (snapshot) {
+        const rows = snapshot.prices[metal];
+        data = METALS[metal] ? unpackPrices(rows) : rows;
+      } else {
+        data = await load(metal).catch(err => { console.warn(metal, err); return []; });
+      }
+      return [metal, { metal, symbol: meta.symbol, unit: meta.unit, data }];
+    })));
   }
+  const [metals, minors] = await Promise.all([
+    series(METALS, loadLatest), series(MINOR_METALS, loadMinorLatest),
+  ]);
   return { manifest, metals, minors };
 }
 
-// --- Init ---
+async function fetchFeed(manifest, bundled) {
+  if (bundled) {
+    try {
+      const response = await fetch(`${DATA_BASE}/feed.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('Feed HTTP ' + response.status);
+      const feed = await response.json();
+      if (!Array.isArray(feed.news) || !feed.news.length || !Array.isArray(feed.events)) throw new Error('Invalid feed');
+      return feed;
+    } catch (error) {
+      console.warn('Using archived feed', error);
+    }
+  }
+  return readFeed(manifest);
+}
+
 async function init() {
   const tweaks = loadTweaks();
-  const [{ manifest, metals, minors }, news, events] = await Promise.all([
-    loadAll(),
-    loadNews().catch(err => { console.warn('news load:', err); return []; }),
-    loadEvents().catch(err => { console.warn('events load:', err); return []; }),
-  ]);
+  const seed = document.getElementById('snapshot');
+  const snapshot = seed && JSON.parse(seed.textContent);
+  seed?.remove();
+  const { manifest, metals, minors } = await loadAll(snapshot);
+  const news = snapshot?.preview || [];
+  const events = [];
+  let complete = false;
+  let pending;
 
   const root = document.getElementById('root');
   const latest0 = metals.copper?.data?.[0];
   const latestDate = manifest?.last_updated || latest0?.date;
   const krw = latest0?.krw || {};
   const seenAt = lastSeenAt();
-  let unseen = unseenCount(news, seenAt);
+  const unseen = snapshot && !seenAt ? snapshot.newsCount : unseenCount(news, seenAt);
   let currentMetal = 'overview';
 
   root.outerHTML = `<div class="app" id="root" data-density="compact" data-lang="ko" data-accent="muted">
@@ -1122,12 +1130,17 @@ async function init() {
     app.insertAdjacentHTML('beforeend', renderDrawer(news, drawerMetal, tweaks, seen));
     drawer = bindDrawer(app, news, drawerMetal, tweaks, seen);
     drawer.open();
-    markSeen();
-    refreshBell();
+    if (complete) {
+      markSeen();
+      refreshBell();
+    } else {
+      app.querySelector('.news-drawer__sub').textContent += ' · 최근 기사 미리보기';
+    }
   };
 
   app.addEventListener('click', event => {
     if (!event.target.closest('#news-bell, .more')) return;
+    if (!complete) refreshFeed();
     drawerMetal = currentMetal === 'overview' ? overview.filter() : currentMetal;
     if (app.querySelector('#news-drawer.is-open')) drawer.close();
     else rerenderDrawer(true);
@@ -1189,10 +1202,16 @@ async function init() {
         if (full.length > latestData.length && cur && cur.dataset.reqId === String(reqId)) {
           const fullSeries = priceSeries(full, full.length);
           const fullDates = fullSeries.map(p => p.date);
-          const fullMarkers = chartMarkersFor(m, fullDates, news, events, tweaks);
-          cur.remove();
-          const next = openChart(title + ' · 전체', fullSeries, { markers: fullMarkers });
-          if (next) next.dataset.reqId = String(reqId);
+          function showFull(previous) {
+            const markers = chartMarkersFor(m, fullDates, news, events, tweaks);
+            previous.remove();
+            return openChart(title + ' · 전체', fullSeries, { markers });
+          }
+          const next = showFull(cur);
+          if (next && !complete) {
+            await refreshFeed();
+            if (complete && next.isConnected) showFull(next);
+          }
         }
       }
     });
@@ -1227,19 +1246,24 @@ async function init() {
     });
   });
 
-  // 5분 주기 뉴스 polling — 새 뉴스 들어오면 bell 갱신
-  setInterval(async () => {
-    try {
-      const fresh = await loadNews(true);
-      if (JSON.stringify(fresh) !== JSON.stringify(news)) {
-        news.length = 0;
-        news.push(...fresh);
-        refreshBell();
-        overview.refreshNews();
-        rerenderDrawer();
-      }
-    } catch (e) { /* skip silently */ }
-  }, newsConstants.POLL_MS);
+  function refreshFeed() {
+    if (pending) return pending;
+    pending = fetchFeed(manifest, !!snapshot).then(fresh => {
+      events.splice(0, events.length, ...fresh.events);
+      if (complete && JSON.stringify(fresh.news) === JSON.stringify(news)) return;
+      news.splice(0, news.length, ...fresh.news);
+      complete = true;
+      refreshBell();
+      overview.refreshNews();
+      overview.refreshSearch();
+      rerenderDrawer();
+    }).catch(error => console.warn('Feed unavailable', error))
+      .finally(() => { pending = null; });
+    return pending;
+  }
+
+  requestAnimationFrame(() => requestAnimationFrame(refreshFeed));
+  setInterval(refreshFeed, newsConstants.POLL_MS);
 }
 
 init().catch(err => {

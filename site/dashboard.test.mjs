@@ -76,3 +76,35 @@ test('price tips describe the selected quote and omit unavailable fields', () =>
   assert.match(close, /110.00/);
   assert.doesNotMatch(close, /고정|정산/);
 });
+
+test('embedded quotes preserve inspection data, inventory and settlement fallback', () => {
+  const latest = { date: '2027-01-04', lme_3m_close: 200, sett_cash: 185, krw_rate: 1400 };
+  const history = {
+    date: ['2026-12-31', '2026-12-30'],
+    lme_3m_close: [null, 181], sett_3m: [190, 187], inv_current: [0, 12345],
+    lme_3m_high: [null, 195], lme_3m_low: [null, 175],
+    lme_3m_change: [null, 1], lme_3m_prev: [null, 180],
+  };
+  const rows = context.unpackPrices({ latest, history });
+  assert.deepEqual(rows[0], context.unflatten(latest));
+  const points = context.priceSeries(rows);
+  assert.equal(points[1].v, 190);
+  assert.equal(points[1].settlement, true);
+  assert.equal(points[0].v, 181);
+  assert.equal(context.invSeries(rows)[1].v, 0);
+  const tip = context.priceTip(points[0], rows[2], false);
+  for (const item of ['195.00', '175.00', '12,345', '+0.56%']) assert.ok(tip.includes(item));
+});
+
+test('feed only loads published years and preserves news ordering', async () => {
+  const paths = [];
+  const feed = await context.readFeed({
+    news: { available_years: [2024, 2026, 2025] }, events: { available_years: [2026] },
+  }, async path => {
+    paths.push(path);
+    return [{ date: path.slice(-12, -8) + '-03-15', title: 'sample' }];
+  });
+  assert.deepEqual(paths.sort(), ['events/2026.parquet', 'news/2025.parquet', 'news/2026.parquet']);
+  assert.equal(feed.news[0].date, '2026-03-15');
+  assert.equal(feed.events.length, 1);
+});
