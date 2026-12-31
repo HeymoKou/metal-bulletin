@@ -4,6 +4,7 @@ on:
   schedule:
     # KST 09:00 ~ 19:00 매시 (UTC 00 ~ 10), 평일
     - cron: '0 0-10 * * 1-5'
+    - cron: '10 1 * * 6'  # Saturday 10:10 KST
   workflow_dispatch:
 
 permissions:
@@ -21,28 +22,12 @@ jobs:
         with:
           ref: main  # A queued writer must start at the latest commit.
 
-      - name: Skip if today already collected
-        id: gate
-        run: |
-          TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
-          LATEST=$(python3 -c "import json; print(json.load(open('data/manifest.json'))['last_updated'])" 2>/dev/null || echo "")
-          echo "today=$TODAY, latest=$LATEST"
-          if [ "$LATEST" = "$TODAY" ]; then
-            echo "Today's data already collected; exiting early."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b  # v8.1.0 (Node 24)
-        if: steps.gate.outputs.skip != 'true'
 
       - name: Install dependencies
-        if: steps.gate.outputs.skip != 'true'
         run: uv sync --frozen
 
       - name: Restore daily/ from raw archive
-        if: steps.gate.outputs.skip != 'true'
         run: |
           # Restore only the recovery window. The builder merges with the full archive.
           mkdir -p data/daily
@@ -61,29 +46,33 @@ jobs:
           print('restored', len(list(Path('data/daily').glob('*.json'))), 'daily entries')
           "
 
+      - name: Merge NH inbox
+        if: vars.NH_SOURCE == 'inbox'
+        continue-on-error: true
+        env:
+          NH_INBOX_KEY: ${{ secrets.NH_INBOX_KEY }}
+        run: bash scripts/read_nh.sh
+
       - name: Download latest PDF
+        if: vars.NH_SOURCE != 'inbox'
         continue-on-error: true  # Allow westmetall recovery during NH outages
-        if: steps.gate.outputs.skip != 'true'
         run: uv run python -m scraper.download --mode latest --data-dir data --tmp-dir tmp/pdfs
 
       - name: Parse PDF
-        if: steps.gate.outputs.skip != 'true'
+        if: vars.NH_SOURCE != 'inbox'
         run: uv run python -m parser.parse --mode latest --data-dir data --tmp-dir tmp/pdfs
 
       - name: Recover missing trading days via westmetall
-        if: steps.gate.outputs.skip != 'true'
         run: |
           SINCE=$(TZ=Asia/Seoul date -d '45 days ago' +%F)
           uv run python -m builder.lme_backfill --mode backfill --since "$SINCE"
 
       - name: Fetch BOK ECOS exchange rates
-        if: steps.gate.outputs.skip != 'true'
         env:
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
         run: uv run python -m exchange.fetch_krw --data-dir data
 
       - name: Antimony (Sb) — once-per-day check
-        if: steps.gate.outputs.skip != 'true'
         run: |
           KST_TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
           STATE=data/.sb_last_check
@@ -96,22 +85,18 @@ jobs:
           fi
 
       - name: Build timeseries
-        if: steps.gate.outputs.skip != 'true'
         run: uv run python -m builder.build --data-dir data
 
       - name: Rebuild inventory events and refresh available years
-        if: steps.gate.outputs.skip != 'true'
         run: |
           uv run python -m builder.events_build
           uv run python -m builder.news_manifest
 
       - name: KOMIS cross-validation
-        if: steps.gate.outputs.skip != 'true'
         continue-on-error: true  # KOMIS outage must not block daily build
         run: uv run python -m builder.komis_validate
 
       - name: Commit and push
-        if: steps.gate.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

@@ -76,6 +76,10 @@ npm test
 npm run smoke
 ```
 
+## NH선물 운영 수집
+
+[수집 서버 운영 및 장애 복구](docs/ytdl-collection.md) 참고. NH_SOURCE=inbox 설정 시 GitHub Actions는 비공개 저장소에서 원본을 검증하고 병합한다.
+
 ## GitHub 배포
 
 1. repo push
@@ -84,7 +88,7 @@ npm run smoke
    - `GEMINI_API_KEY`, `GROQ_API_KEY` (뉴스 요약용으로 하나 이상)
    - `ECOS_API_KEY` (환율, 선택)
 4. `pages.yml`은 Python 및 JavaScript 검사가 통과하면 배포합니다. 구형 `site/desk` 샘플은 배포에서 제외합니다.
-5. `collect.yml` KST 평일 9~19시 매시 폴링 (오늘 완료 시 즉시 종료)
+5. `collect.yml` KST 평일 9~19시 매시 폴링 및 토요일 10:10 보충
 6. `news.yml` UTC 0/12 (KST 9/21시) 일 2회
 
 ## 절대 변경 금지

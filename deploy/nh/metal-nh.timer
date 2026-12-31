@@ -1,0 +1,10 @@
+[Unit]
+Description=NH bulletin weekday polling and Saturday catch-up
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08..18:40:00 Asia/Seoul
+OnCalendar=Sat *-*-* 09:40:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

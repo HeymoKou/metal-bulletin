@@ -1,0 +1,21 @@
+[Unit]
+Description=NH metal bulletin collection
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=metalnh
+WorkingDirectory=/var/lib/metal-nh/queue
+Environment=PYTHONPATH=/opt/metal-nh:/opt/metal-nh/lib
+Environment=PYTHONSAFEPATH=1
+ExecStart=/bin/bash /opt/metal-nh/run.sh
+TimeoutStartSec=600
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/metal-nh/queue
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=768M
+CPUQuota=100%

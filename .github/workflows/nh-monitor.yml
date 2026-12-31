@@ -1,0 +1,39 @@
+name: NH collection health
+on:
+  schedule:
+    - cron: '0 3,11 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: nh-health
+jobs:
+  check:
+    if: vars.NH_SOURCE == 'inbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      - name: Check collector, archive and independent quotes
+        env:
+          NH_INBOX_KEY: ${{ secrets.NH_INBOX_KEY }}
+        run: bash scripts/read_nh.sh --monitor
+      - name: Track one public incident
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEALTH: ${{ job.status }}
+        run: |
+          set -eu
+          title="NH price collection needs attention"
+          issue=$(gh issue list --author 'app/github-actions' --state open --json number,title --jq '.[] | select(.title=="NH price collection needs attention") | .number' | head -1)
+          if [ "$HEALTH" = success ]; then
+            if [ -n "$issue" ]; then gh issue close "$issue"; fi
+          elif [ -z "$issue" ]; then
+            gh issue create --title "$title" --body "Check the NH collection health workflow run $GITHUB_RUN_ID."
+          fi
