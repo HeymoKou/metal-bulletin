@@ -5,7 +5,7 @@ import { parquetReadObjects } from 'https://cdn.jsdelivr.net/npm/hyparquet@1.25.
 import { compressors } from 'https://cdn.jsdelivr.net/npm/hyparquet-compressors@1.1.1/+esm';
 import {
   loadNews, loadEvents, loadTweaks, saveTweaks, lastSeenAt, markSeen,
-  unseenCount, chartMarkersFor,
+  unseenCount, chartMarkersFor, filterForMetal,
   renderBell, renderDrawer, renderTweaksGear, renderTweaksPanel,
   bindDrawer, bindTweaks, newsConstants,
 } from './news.js';
@@ -253,7 +253,7 @@ function renderMetalSection(metal, ts) {
   const latest = ts && ts.data && ts.data[0];
   const ko = METALS[metal].name_ko;
   const sym = METALS[metal].symbol;
-  if (!latest) return `<section class="metal-section" data-metal="${metal}" data-screen-label="${sym} ${ko}"></section>`;
+  if (!latest) return `<section class="metal-section" data-metal="${metal}" data-screen-label="${sym} ${ko}">${ko} 시세를 불러오지 못했습니다.</section>`;
 
   const series = priceSeries(ts.data);
   const invSer = invSeries(ts.data);
@@ -428,7 +428,7 @@ function renderMinorMetalSection(metal, ts, meta) {
   const latest = ts && ts.data && ts.data[0];
   const sym = meta.symbol;
   const ko = meta.name_ko;
-  if (!latest) return `<section class="metal-section metal-section--minor" data-metal="${metal}" data-screen-label="${sym} ${ko}"></section>`;
+  if (!latest) return `<section class="metal-section metal-section--minor" data-metal="${metal}" data-screen-label="${sym} ${ko}">${ko} 시세를 불러오지 못했습니다.</section>`;
 
   const region = meta.benchmark || 'fob_china';
   const series = minorPriceSeries(ts.data, region, 24);
@@ -498,7 +498,7 @@ function renderNav(metals, minors) {
     const dir = dirClass(change);
     return `<button class="nav-pill nav-pill--${dir}" data-metal="${m}">
       <span class="nav-pill__sym mono">${METALS[m].symbol}</span>
-      <div class="nav-pill__col">
+      <span class="metal-name">${(METALS[m] || MINOR_METALS[m]).name_ko}</span><div class="nav-pill__col">
         <span class="nav-pill__price mono">$${fmt(close, close > 1000 ? 0 : 2)}</span>
         <span class="nav-pill__pct mono ${dir}">${tm.settlement && close != null ? '3M 정산' : arrow(change) + ' ' + (pct == null ? '—' : fmtSigned(pct, 2) + '%')}</span>
       </div>
@@ -517,7 +517,7 @@ function renderNav(metals, minors) {
     const dir = dirClass(change);
     return `<button class="nav-pill nav-pill--${dir} nav-pill--minor" data-metal="${m}" title="${esc(meta.name_ko)} (LME 비상장)">
       <span class="nav-pill__sym mono">${esc(meta.symbol)}</span>
-      <div class="nav-pill__col">
+      <span class="metal-name">${(METALS[m] || MINOR_METALS[m]).name_ko}</span><div class="nav-pill__col">
         <span class="nav-pill__price mono">$${fmt(close, close > 1000 ? 0 : 2)}</span>
         <span class="nav-pill__pct mono ${dir}">${arrow(change)} ${pct == null ? '—' : fmtSigned(pct, 2) + '%'}</span>
       </div>
@@ -528,28 +528,186 @@ function renderNav(metals, minors) {
 }
 
 function renderHeader(latestDate, krwRate, krwSrc, unseen) {
-  return `<header class="app__header">
-    <div class="app__head-l">
-      <div class="brand">
-        <span class="brand__mark mono">LME</span>
-        <span class="brand__sub">비철금속 데스크 · Non-Ferrous Desk</span>
-      </div>
+  return `<header class="topbar">
+    <div class="mast"><strong>비철금속 데스크</strong><small>● &nbsp;${esc(latestDate)} · LME 마감</small></div>
+    <div class="finder">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+      <input type="search" aria-label="금속 및 뉴스 검색" placeholder="금속명, 기호, 뉴스 검색">
+      <kbd>⌘ K</kbd><div class="results" hidden></div>
     </div>
-    <div class="app__head-r mono">
-      <span class="dot dot--live"></span>
-      <span class="head__ts">${esc(latestDate || '')} · 마감</span>
-      ${renderBell(unseen)}
-      ${renderTweaksGear()}
-    </div>
-  </header>
-  <div class="app__rate">
-    <div class="rate__main">
-      <span class="lbl">USD/KRW</span>
-      <span class="mono rate__v">₩${fmt(krwRate)}</span>
-      <span class="rate__src">${esc((krwSrc || '—').toUpperCase())}</span>
-    </div>
-    <button id="excel">↓ 엑셀</button>
+    <span class="fx" title="${esc(krwSrc)}">USD/KRW &nbsp; ₩${fmt(krwRate)}</span>
+    <button id="excel">↓ 엑셀</button>${renderBell(unseen)}${renderTweaksGear()}
+  </header>`;
+}
+
+function deltaBadge(q, amount = false) {
+  if (!q.prev_close || q.change == null) return '';
+  return `<span class="delta ${dirClass(q.change)}">${fmtSigned(q.change / q.prev_close * 100)}%${amount ? ' (' + fmtSigned(q.change) + ')' : ''}</span>`;
+}
+
+function overviewSeries(rows, days) {
+  if (!rows.length) return [];
+  const start = Date.parse(rows[0].date) - days * 86400000;
+  return priceSeries(rows, rows.length).filter(p => Date.parse(p.date) >= start);
+}
+
+function overviewPlot(points, days) {
+  if (points.length < 2) return '<p>표시할 가격 자료가 부족합니다.</p>';
+  const values = points.map(p => p.v);
+  const low = Math.min(...values), high = Math.max(...values);
+  const step = Math.max(1, Math.ceil((high - low) / 4));
+  const base = low - (step * 4 - (high - low)) / 2;
+  const ticks = [0, 1, 2, 3, 4];
+  const coords = points.map(({ v }, i) => [600 * i / (points.length - 1), 180 - 45 * (v - base) / step]);
+  const line = coords.map(pair => pair.join(',')).join(' ');
+  const labels = (points.length < 5 ? [0, 4] : ticks).map(i => {
+    const date = points[Math.round(i * (points.length - 1) / 4)].date;
+    return `<span>${days === Infinity ? date.slice(0, 7) : date.slice(5).replace('-', '/')}</span>`;
+  }).join('');
+  return `<div class="plot">
+    ${ticks.map(i => `<div class="gridline" style="top:${i*25}%"><span>$${fmtInt(base + (4-i)*step)}</span></div>`).join('')}
+    <svg viewBox="0 0 600 180" preserveAspectRatio="none">
+      <defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#96a9bf" stop-opacity=".4"/><stop offset="1" stop-color="#96a9bf" stop-opacity="0"/></linearGradient></defs>
+      <polygon points="0,180 ${line} 600,180" fill="url(#wash)"/>
+      <polyline points="${line}" stroke="#869cb6" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
+      ${settlementDots(points, coords)}
+    </svg>
+    <div class="dates">${labels}</div><div class="cursor" hidden><span></span></div>
   </div>`;
+}
+
+function bindOverview(app, manifest, metals, minors, news, tweaks) {
+  const board = app.querySelector('.overview');
+  const focus = board.querySelector('.focus');
+  const cards = board.querySelector('.cards');
+  const feed = board.querySelector('.feed');
+  const metadata = { ...METALS, ...MINOR_METALS };
+  let selected = METAL_ORDER.find(m => metals[m].data.length) || METAL_ORDER[0];
+  let days = 30;
+  let related = false;
+  let request = 0;
+
+  function refreshNews() {
+    board.classList.toggle('no-news', !tweaks.showNews);
+    app.querySelector('#news-bell').hidden = !tweaks.showNews;
+    const filtered = filterForMetal(news, related ? selected : null, tweaks);
+    feed.innerHTML = `<div class="split"><div><strong>시장 뉴스</strong><small>Market Bulletin</small></div>
+      <div class="switch"><button data-related="0" aria-pressed="${!related}">전체</button><button data-related="1" aria-pressed="${related}">${METALS[selected].symbol} + 거시</button></div></div>
+      <div class="stories">${filtered.slice(0, 6).map(n => `<a href="${esc(n.url)}" target="_blank" rel="noopener">
+        <small>${esc(n.date)} · ${esc(n.metals.map(m => metadata[m]?.name_ko || m).join(' · ') || '거시경제')}</small>${esc(n.title)}</a>`).join('') || '표시할 뉴스가 없습니다.'}</div>
+      <button class="more">뉴스 더 보기 &nbsp; →</button>`;
+  }
+
+  function renderCards() {
+    cards.innerHTML = Object.keys(metadata).filter(m => m !== selected).map(m => {
+      const meta = metadata[m];
+      const rows = (metals[m] || minors[m]).data;
+      const region = meta.benchmark || 'fob_china';
+      const close = rows[0]?.[region], prev = rows[1]?.[region];
+      const q = metals[m] ? quote(rows[0]) : { close, prev_close: prev, change: close != null && prev != null ? close - prev : null };
+      const series = metals[m] ? priceSeries(rows, 20) : minorPriceSeries(rows, region, 20);
+      return `<button class="tile" data-select="${m}">
+        <strong>${meta.name_ko} <em>${meta.symbol}</em></strong>
+        <small>${metals[m] ? 'LME 3M ' + (q.settlement ? '정산' : '종가') : '중국 FOB · ' + (rows[0]?.date || '—')}</small>
+        <b>$${fmt(q.close)}</b> ${deltaBadge(q)}
+        ${sparkline(series, { width: 100, height: 38, accent: '#94a8bf', strokeWidth: 1.8 })}
+      </button>`;
+    }).join('');
+  }
+
+  async function renderFocus() {
+    const id = ++request;
+    const meta = METALS[selected];
+    let rows = metals[selected].data;
+    const latest = rows[0];
+    if (!latest) {
+      focus.textContent = meta.name_ko + ' 시세를 불러오지 못했습니다.';
+      return;
+    }
+    const q = quote(latest);
+    const metrics = [['고가', q.high], ['저가', q.low], ['시가', q.open], ['현물 정산', latest?.settlement.cash], ['재고 (t)', latest?.inventory.current]];
+    focus.innerHTML = `<div class="split">
+      <button class="detail" data-go="${selected}">${meta.name_ko} (${meta.name_en}) <em>${meta.symbol}</em> ↗</button>
+      <div class="switch">${[[7,'1W'],[30,'1M'],[90,'3M'],[365,'1Y'],[Infinity,'전체']].map(([d,label]) =>
+        `<button data-days="${d}" aria-pressed="${days === d}">${label}</button>`).join('')}</div></div>
+      <div class="price">$${fmt(q.close)}<small> / t</small> ${deltaBadge(q,true)}</div>
+      <small>LME 3M ${q.settlement ? '정산' : '종가'} · USD/t</small>
+      <button class="graph" aria-label="차트 확대"></button>
+      <div class="metrics">${metrics.map(([label,v],i) => `<span>${label} <b>${v == null ? '—' : i === 4 ? fmtInt(v) : '$'+fmt(v)}</b></span>`).join('')}</div>`;
+    const graph = focus.querySelector('.graph');
+    graph.onclick = () => app.querySelector(`[data-expand="${selected}"]`)?.click();
+    if (days > 90) {
+      graph.textContent = '시계열 불러오는 중…';
+      const full = await loadFullSeries(selected, manifest);
+      if (request !== id) return;
+      if (full.missing.length) {
+        graph.textContent = '일부 연도 자료를 불러오지 못했습니다. 기간을 다시 선택해 주세요.';
+        return;
+      }
+      rows = full.data;
+    }
+    const points = overviewSeries(rows, days);
+    graph.innerHTML = overviewPlot(points, days);
+    const plot = graph.querySelector('.plot');
+    if (!plot) return;
+    const cursor = plot.querySelector('.cursor');
+    plot.onpointermove = e => {
+      const rect = plot.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const i = Math.round(x * (points.length - 1));
+      cursor.hidden = false;
+      cursor.style.left = (100 * i / (points.length - 1)) + '%';
+      cursor.firstElementChild.style.right = x > .5 ? '4px' : 'auto';
+      cursor.firstElementChild.textContent = pointLabel(points[i]) + ' · $' + fmt(points[i].v);
+    };
+    plot.onpointerleave = () => cursor.hidden = true;
+  }
+
+  const finder = app.querySelector('.finder');
+  const input = finder.querySelector('input');
+  const results = finder.querySelector('.results');
+  function search() {
+    const term = input.value.trim().toLowerCase();
+    results.hidden = !term;
+    if (!term) return;
+    const matches = Object.entries(metadata).filter(([,m]) => [m.symbol,m.name_ko,m.name_en].join(' ').toLowerCase().includes(term));
+    const articles = tweaks.showNews ? filterForMetal(news, null, tweaks).filter(n => n.title?.toLowerCase().includes(term)).slice(0,5) : [];
+    results.innerHTML = matches.map(([m,meta]) => `<button data-go="${m}">${meta.symbol} · ${meta.name_ko}</button>`).join('') +
+      articles.map(n => `<a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>`).join('') || '검색 결과 없음';
+  }
+  input.oninput = input.onfocus = search;
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      input.focus();
+    }
+    if (e.key === 'Escape') results.hidden = true;
+    if (e.key === 'Enter' && e.target === input && !results.hidden) results.querySelector('button,a')?.click();
+  });
+  app.addEventListener('click', e => {
+    if (e.target !== input) results.hidden = true;
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const { go, select, days: range, related: filter } = btn.dataset;
+    if (go || minors[select]) app.querySelector(`.nav-pill[data-metal="${go || select}"]`)?.click();
+    else if (select) {
+      selected = select;
+      renderCards();
+      renderFocus();
+      refreshNews();
+      board.scrollTop = 0;
+    } else if (range) {
+      days = Number(range);
+      renderFocus();
+    } else if (filter) {
+      related = filter === '1';
+      refreshNews();
+    }
+  });
+  renderCards();
+  renderFocus();
+  refreshNews();
+  return { refreshNews, filter: () => related ? selected : null };
 }
 
 // --- Expanded chart overlay ---
@@ -810,12 +968,18 @@ async function init() {
   const krw = latest0?.krw || {};
   const seenAt = lastSeenAt();
   let unseen = unseenCount(news, seenAt);
-  let currentMetal = METAL_ORDER[0] || null;
+  let currentMetal = 'overview';
 
   root.outerHTML = `<div class="app" id="root" data-density="compact" data-lang="ko" data-accent="muted">
     ${renderHeader(latestDate, krw.rate, krw.source, unseen)}
-    <nav class="app__nav nav--pricepct">${renderNav(metals, minors)}</nav>
+    <nav class="app__nav nav--pricepct">
+      <div class="identity"><b>MB</b><div>Metal Bulletin<small>Market Intelligence</small></div></div>
+      <button class="nav-pill is-active" data-metal="overview"><svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2h5v5H2zM11 2h5v5h-5zM2 11h5v5H2zM11 11h5v5h-5z"/></svg>시장 개요</button>${renderNav(metals, minors)}</nav>
     <div class="app__scroller">
+      <section class="metal-section overview" data-metal="overview">
+        <main><div class="focus"></div><div class="cards"></div></main>
+        <aside class="feed"></aside>
+      </section>
       ${METAL_ORDER.map(m => renderMetalSection(m, metals[m])).join('')}
       ${MINOR_ORDER.map(m => renderMinorMetalSection(m, minors[m], MINOR_METALS[m])).join('')}
       <footer class="app__footer">
@@ -829,7 +993,7 @@ async function init() {
   </div>`;
 
   const app = document.getElementById('root');
-  const sb = MINOR_METALS.antimony;
+  const sb = MINOR_METALS.antimony || {};
   const region = sb.benchmark || 'fob_china';
   const exportMetals = {
     ...METALS,
@@ -843,13 +1007,14 @@ async function init() {
   const scroller = app.querySelector('.app__scroller');
   const nav = app.querySelector('.app__nav');
 
+  const overview = bindOverview(app, manifest, metals, minors, news, tweaks);
   bindLongPress(app);
 
   const refreshBell = () => {
     app.querySelector('#news-bell').outerHTML = renderBell(unseenCount(news, lastSeenAt()));
   };
 
-  let drawer;
+  let drawer, drawerMetal;
   const rerenderDrawer = (opening = false) => {
     const old = app.querySelector('#news-drawer');
     if (!opening && !old?.classList.contains('is-open')) return;
@@ -857,19 +1022,20 @@ async function init() {
     app.querySelector('#news-drawer-backdrop')?.remove();
     if (!tweaks.showNews) return;
     const seen = lastSeenAt();
-    app.insertAdjacentHTML('beforeend', renderDrawer(news, currentMetal, tweaks, seen));
-    drawer = bindDrawer(app, news, currentMetal, tweaks, seen);
+    app.insertAdjacentHTML('beforeend', renderDrawer(news, drawerMetal, tweaks, seen));
+    drawer = bindDrawer(app, news, drawerMetal, tweaks, seen);
     drawer.open();
     markSeen();
     refreshBell();
   };
 
   app.addEventListener('click', event => {
-    if (!event.target.closest('#news-bell')) return;
+    if (!event.target.closest('#news-bell, .more')) return;
+    drawerMetal = currentMetal === 'overview' ? overview.filter() : currentMetal;
     if (app.querySelector('#news-drawer.is-open')) drawer.close();
     else rerenderDrawer(true);
   });
-  bindTweaks(app, tweaks, () => rerenderDrawer());
+  bindTweaks(app, tweaks, () => { overview.refreshNews(); rerenderDrawer(); });
 
   nav.querySelectorAll('.nav-pill').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -888,6 +1054,7 @@ async function init() {
           const m = e.target.dataset.metal;
           if (m && m !== currentMetal) {
             currentMetal = m;
+            drawerMetal = m === 'overview' ? overview.filter() : m;
             nav.querySelectorAll('.nav-pill').forEach(b => b.classList.toggle('is-active', b.dataset.metal === m));
             const activePill = nav.querySelector(`.nav-pill[data-metal="${m}"]`);
             activePill?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -971,6 +1138,7 @@ async function init() {
         news.length = 0;
         news.push(...fresh);
         refreshBell();
+        overview.refreshNews();
         rerenderDrawer();
       }
     } catch (e) { /* skip silently */ }

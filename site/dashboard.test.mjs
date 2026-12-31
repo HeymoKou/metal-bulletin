@@ -47,3 +47,16 @@ test('publication date controls markers and first seen controls unread', () => {
   assert.equal(drawer.match(/class="news-row /g).length, 50);
   assert.match(drawer, /더 보기/);
 });
+
+test('overview windows use the latest trading date and preserve settlement flags', () => {
+  const rows = ['2026-12-30', '2026-12-23', '2026-12-22'].map((date, i) =>
+    context.unflatten({ date, sett_3m: 100 + i, lme_cash_close: 888 }));
+  const points = context.overviewSeries(rows, 7);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].v, 101);
+  assert.equal(points[1].settlement, true);
+  assert.equal(context.overviewSeries(rows, Infinity).length, 3);
+  assert.doesNotMatch(context.overviewPlot(points, 7), /NaN|Infinity/);
+  assert.equal(context.deltaBadge(context.quote(rows[0])), '');
+  assert.match(context.deltaBadge({ change: -2, prev_close: 200 }), /−1.00%/);
+});
