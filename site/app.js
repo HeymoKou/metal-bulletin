@@ -9,6 +9,7 @@ import {
   renderBell, renderDrawer, renderTweaksGear, renderTweaksPanel,
   bindDrawer, bindTweaks, newsConstants,
 } from './news.js';
+import { bindExcel } from './excel.js';
 import { DATA_BASE } from './config.js';
 
 // Metal metadata is sourced from data/manifest.json (single source of truth).
@@ -572,6 +573,7 @@ function renderHeader(latestDate, krwRate, krwSrc, unseen) {
       <span class="mono rate__v">₩${fmt(krwRate)}</span>
       <span class="rate__src">${esc((krwSrc || '—').toUpperCase())}</span>
     </div>
+    <button id="excel">↓ 엑셀</button>
   </div>`;
 }
 
@@ -852,6 +854,7 @@ async function init() {
   </div>`;
 
   const app = document.getElementById('root');
+  bindExcel(app, METALS, latestDate, loadYear);
   const scroller = app.querySelector('.app__scroller');
   const nav = app.querySelector('.app__nav');
 

@@ -628,3 +628,30 @@ body {
   border-radius: 8px;
   cursor: pointer;
 }
+
+#excel, .excel button, .excel input, .excel select {
+  background: var(--bg-1);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+}
+#excel { margin-left: auto; color: #74dba6; font-size: 12px; }
+.excel {
+  color-scheme: dark;
+  background: var(--bg-1);
+  color: #eee;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  width: min(350px, 92vw);
+  margin: auto;
+  padding: 20px;
+}
+.excel::backdrop { background: #000a; }
+.excel form { display: grid; gap: 16px; font-size: 14px; }
+.excel label { display: flex; align-items: center; justify-content: space-between; }
+.excel small { line-height: 1.6; color: #bac3cb; }
+.excel output:empty { display: none; }
+.excel form div { text-align: right; }
+.excel button[type=submit] { background: #74dba6; color: #10271c; }
