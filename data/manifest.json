@@ -479,24 +479,22 @@
       "grade": "99.65% min ingot",
       "schema": "minor_regional",
       "regions": [
-        "exw_china",
-        "fob_china",
-        "port_india",
-        "rotterdam",
-        "baltimore"
+        "fob_china"
       ],
-      "source": "scrapmonster",
-      "update_freq": "monthly",
+      "source": "KOMIS / Asian Metal",
+      "update_freq": "daily",
+      "series_dir": "antimony_komis",
+      "benchmark": "fob_china",
       "years": [
         2026,
         2025,
         2024
       ],
-      "latest_date": "2026-09-21"
+      "latest_date": "2026-12-30"
     }
   },
   "komis": {
-    "last_checked": "2026-12-31T14:34:31.399470+00:00",
+    "last_checked": "2026-12-31T14:49:21.876011+00:00",
     "last_date": "2026-12-30",
     "max_abs_diff_cash": 0.0,
     "max_abs_diff_3m": 0.0,
