@@ -410,7 +410,9 @@ const REGION_LABEL = {
 };
 
 async function loadMinorLatest(metal) {
-  const url = `${DATA_BASE}/series/${metal}/latest.parquet`;
+  const meta = MINOR_METALS[metal];
+  const dir = meta.series_dir || metal;
+  const url = `${DATA_BASE}/series/${dir}/latest.parquet?asof=${meta.latest_date || ''}`;
   const rows = await loadParquet(url);
   return rows.map(r => ({
     date: r.date,
@@ -435,15 +437,15 @@ function renderMinorMetalSection(metal, ts, meta) {
   const ko = meta.name_ko;
   if (!latest) return `<section class="metal-section metal-section--minor" data-metal="${metal}" data-screen-label="${sym} ${ko}"></section>`;
 
-  const series = minorPriceSeries(ts.data, 'rotterdam', 24);
-  // Hero: Rotterdam 창고 기준
-  const mainPrice = latest.rotterdam;
-  const prev = ts.data[1]?.rotterdam ?? null;
+  const region = meta.benchmark || 'rotterdam';
+  const series = minorPriceSeries(ts.data, region, 24);
+  const mainPrice = latest[region];
+  const prev = ts.data[1]?.[region] ?? null;
   const change = (mainPrice != null && prev != null) ? mainPrice - prev : null;
   const dir = dirClass(change);
   const pct = (change != null && prev) ? (change / prev * 100) : null;
 
-  const regions = ['exw_china', 'fob_china', 'port_india', 'rotterdam', 'baltimore'];
+  const regions = meta.regions || Object.keys(REGION_LABEL);
 
   const hero = `<div class="hero hero--price">
     <div class="hero__top">
@@ -458,7 +460,7 @@ function renderMinorMetalSection(metal, ts, meta) {
     </div>
     <div class="hero__price-row">
       <span class="hero__price mono" data-copy="${mainPrice ?? ''}"><span class="hero__ccy">$</span>${fmt(mainPrice)}</span>
-      <span class="hero__price-tag lbl">Rotterdam · 기준</span>
+      <span class="hero__price-tag lbl">${esc(REGION_LABEL[region].en)} · 기준</span>
     </div>
     <div class="hero__change mono ${dir}">
       <span>${arrow(change)}</span>
@@ -531,8 +533,9 @@ function renderNav(metals, minors) {
     const ts = minors[m];
     const latest = ts && ts.data && ts.data[0];
     const meta = MINOR_METALS[m];
-    const close = latest?.rotterdam;
-    const prev = ts?.data?.[1]?.rotterdam;
+    const region = meta.benchmark || 'rotterdam';
+    const close = latest?.[region];
+    const prev = ts?.data?.[1]?.[region];
     const change = (close != null && prev != null) ? close - prev : null;
     const pct = (change != null && prev) ? (change / prev * 100) : null;
     const dir = dirClass(change);
@@ -945,14 +948,30 @@ async function init() {
 
   // Minor metal expand (Sb)
   app.querySelectorAll('[data-expand-minor]').forEach(el => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       const m = el.dataset.expandMinor;
       const data = minors[m]?.data;
       if (!data?.length) return;
-      const series = minorPriceSeries(data, 'rotterdam', data.length);
       const meta = MINOR_METALS[m];
-      const title = `${meta.name_ko} · ${meta.symbol} Rotterdam`;
-      openChart(title, series);
+      const region = meta.benchmark || 'rotterdam';
+      const series = minorPriceSeries(data, region, data.length);
+      const title = `${meta.name_ko} · ${meta.symbol} ${REGION_LABEL[region].en}`;
+      const overlay = openChart(title, series);
+      if (!overlay || !meta.series_dir || !meta.years?.length) return;
+      try {
+        const years = await Promise.all(meta.years.map(y =>
+          loadParquet(`${DATA_BASE}/series/${meta.series_dir}/${y}.parquet?asof=${meta.latest_date}`)
+        ));
+        const rows = years.flat().sort((a, b) => b.date.localeCompare(a.date));
+        const full = minorPriceSeries(rows, region, rows.length);
+        if (overlay.isConnected && full.length > series.length) {
+          overlay.remove();
+          openChart(title + ' · 전체', full);
+        }
+      } catch (err) {
+        if (overlay.isConnected) overlay.querySelector('.chart-overlay__sub').textContent += ' · 최근 자료만 표시';
+        console.warn('Sb archive unavailable', err);
+      }
     });
   });
 

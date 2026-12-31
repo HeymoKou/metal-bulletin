@@ -3,7 +3,7 @@
 - Settlement monthly_avg ↔ prev_monthly_avg swap (parser fix + raw/series migration)
 - News source narrowed to snmnews-only + PPS added
 - classify bypass for source=pps
-- Sb FE default region switched to rotterdam
+- Sb uses the manifest benchmark with Rotterdam fallback
 
 Each block fails loudly on regression rather than silently drifting.
 """
@@ -150,25 +150,14 @@ def test_classifier_still_filters_non_pps_irrelevant():
 
 # ----------------------------- Sb FE default region -----------------------------
 
-def test_sb_frontend_defaults_to_rotterdam():
+def test_sb_frontend_uses_manifest_benchmark():
     js = (ROOT / "site" / "app.js").read_text(encoding="utf-8")
-    # Default arg in minorPriceSeries
-    assert "region = 'rotterdam'" in js, "minorPriceSeries default must be rotterdam"
-    # Hero usage
-    assert "latest.rotterdam" in js
-    # No exw_china in hero/pill render paths — keep only the 5-region comparison
-    # table reference allowed (in `regions` array)
-    forbidden_patterns = [
-        "latest.exw_china",
-        "ts.data[1]?.exw_china",
-        "latest?.exw_china",
-        "ts?.data?.[1]?.exw_china",
-    ]
-    for pat in forbidden_patterns:
-        assert pat not in js, f"FE still uses exw_china in hero/pill: {pat!r}"
-    # Hero label string must match the actual displayed region
-    assert "EXW China · 기준" not in js, "hero label still says EXW China"
-    assert "Rotterdam · 기준" in js, "hero label must say Rotterdam"
+    assert "meta.series_dir || metal" in js
+    assert "meta.benchmark || 'rotterdam'" in js
+    assert "mainPrice = latest[region]" in js
+    assert "close = latest?.[region]" in js
+    assert "minorPriceSeries(data, region, data.length)" in js
+    assert "REGION_LABEL[region].en" in js
 
 
 # ----------------------------- PPS module sanity -----------------------------
@@ -226,6 +215,6 @@ def test_manifest_has_monthly_6m_per_metal():
 
 
 def test_antimony_series_has_rotterdam_column():
-    """Sb series must include rotterdam (FE now defaults to it)."""
+    """Sb series must include rotterdam (legacy archive)."""
     t = pq.read_table(DATA / "series" / "antimony" / "latest.parquet")
     assert "rotterdam" in t.column_names

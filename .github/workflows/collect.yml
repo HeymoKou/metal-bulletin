@@ -50,6 +50,7 @@ jobs:
         if: vars.NH_SOURCE == 'inbox'
         continue-on-error: true
         env:
+          SB_PUBLISH: ${{ vars.SB_PUBLISH }}
           NH_INBOX_KEY: ${{ secrets.NH_INBOX_KEY }}
         run: bash scripts/read_nh.sh
 
@@ -72,7 +73,8 @@ jobs:
           ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
         run: uv run python -m exchange.fetch_krw --data-dir data
 
-      - name: Antimony (Sb) — once-per-day check
+      - name: Legacy Sb check
+        if: vars.SB_PUBLISH != 'true'
         run: |
           KST_TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
           STATE=data/.sb_last_check

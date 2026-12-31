@@ -311,6 +311,10 @@ def _augment_manifest_with_minor(manifest: dict, data_dir: Path) -> dict:
     minor: dict = {}
     for key, meta in MINOR_METALS.items():
         mdir = series_dir / key
+        if key == "antimony" and (series_dir / "antimony_komis/latest.parquet").is_file():
+            mdir = series_dir / "antimony_komis"
+            meta = {**meta, "series_dir": mdir.name, "regions": ["fob_china"],
+                    "benchmark": "fob_china", "source": "KOMIS / Asian Metal", "update_freq": "daily"}
         if not mdir.exists():
             continue
         years = sorted(

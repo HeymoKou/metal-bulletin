@@ -21,6 +21,7 @@ jobs:
       - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
       - name: Check collector, archive and independent quotes
         env:
+          SB_PUBLISH: ${{ vars.SB_PUBLISH }}
           NH_INBOX_KEY: ${{ secrets.NH_INBOX_KEY }}
         run: bash scripts/read_nh.sh --monitor
       - name: Track one public incident

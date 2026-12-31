@@ -43,3 +43,11 @@ ytdl에서 NH선물 목록 조회, PDF 다운로드, 파싱을 독립적으로 �
 - 파서 변경 시 검토한 parser 모듈과 scraper의 download.py, nh_collect.py를 서버에 함께 반영한다. 자동 git pull은 하지 않는다. 서비스 정의는 deploy/nh에 있다.
 - GitHub의 NH_INBOX_KEY는 전달 저장소 전용 읽기 키다. 운영 저장소에서 `gh workflow run collect.yml`로 병합하고 `gh workflow run nh-monitor.yml`로 검증한다.
 - 긴급 복귀는 `gh variable set NH_SOURCE --body direct` 후 collect.yml을 실행한다. 원본 수집 자체를 중지하려면 서버에서 `sudo systemctl disable --now metal-nh.timer`를 실행한다.
+
+## Sb 일별 수집
+
+같은 타이머가 NH 수집 뒤에 `scraper.sb_collect`를 실행한다. KOMIS getChartData에서 MNRL0019 품목 819만 조회한다. Asian Metal의 중국 FOB 잉곳 99.65% 기준이며 단위는 USD/mt다. 첫 실행은 2024년부터, 이후는 전년과 당해 연도를 다시 조회한다. 기존 날짜가 빠지면 저장하지 않는다. 한 수집이 실패해도 다른 수집 결과는 전송한다.
+
+비공개 inbox의 sb.json이 원본이다. NH_SOURCE=inbox에서 SB_PUBLISH가 비어 있으면 모니터만 가격 이력을 검증한다. 공개 권한이 있는 경우에만 SB_PUBLISH=true로 설정하고 collect.yml을 실행한다. 이때 연도별 파일은 data/series/antimony_komis에 저장하며 기존 data/series/antimony는 보존한다. 공개한 뒤 변수를 해제하면 추가 반영만 중단되며 이미 공개한 이력은 남는다.
+
+서버 변경 시 /opt/metal-nh/scraper/sb_collect.py와 /opt/metal-nh/run.sh를 함께 갱신한다. 서비스 및 타이머 이름은 기존과 동일하다. 10일 이상 지연되는 경우 휴장 일정과 원본 응답을 확인한다.
