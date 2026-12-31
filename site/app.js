@@ -854,7 +854,17 @@ async function init() {
   </div>`;
 
   const app = document.getElementById('root');
-  bindExcel(app, METALS, latestDate, loadYear);
+  const sb = MINOR_METALS.antimony;
+  const region = sb.benchmark || 'rotterdam';
+  const exportMetals = {
+    ...METALS,
+    antimony: { ...sb, name_ko: '안티몬 Sb · ' + REGION_LABEL[region].ko },
+  };
+  bindExcel(app, exportMetals, latestDate, async (metal, year) => {
+    if (metal !== 'antimony') return loadYear(metal, year);
+    const rows = await loadParquet(`${DATA_BASE}/series/${sb.series_dir || metal}/${year}.parquet`);
+    return rows.map(row => ({ date: row.date, settlement: { cash: num(row[region]) } }));
+  });
   const scroller = app.querySelector('.app__scroller');
   const nav = app.querySelector('.app__nav');
 

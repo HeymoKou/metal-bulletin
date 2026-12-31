@@ -61,7 +61,7 @@ export async function workbook(ExcelJS, metals, interval, rows) {
   sheet.columns = [
     { header: '날짜', width: 16, style: { numFmt: 'yyyy-mm-dd' } },
     ...Object.values(metals).map(metal => ({
-      header: metal.name_ko + ' (USD/t)', width: 22, style: { numFmt: '#,##0.00' },
+      header: metal.name_ko + ' (USD/t)', width: 32, style: { numFmt: '#,##0.00' },
     })),
   ];
   sheet.getRow(1).font = { bold: true };
@@ -69,18 +69,28 @@ export async function workbook(ExcelJS, metals, interval, rows) {
   return book.xlsx.writeBuffer();
 }
 
+export function rangeStart(end, months, metals) {
+  if (!months) return Math.min(...Object.values(metals).flatMap(m => m.years)) + '-01-01';
+  const date = new Date(end);
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() - months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()) + 1);
+  return date.toISOString().slice(0, 10);
+}
+
 export function bindExcel(app, metals, latest, loadYear) {
-  const first = Math.min(...Object.values(metals).flatMap(m => m.years)) + '-01-01';
   const dialog = document.createElement('dialog');
   dialog.className = 'excel';
   dialog.innerHTML = `<form>
     <strong>엑셀 다운로드</strong>
-    <label>시작일<input required type="date" name="start" min="${first}" max="${latest}" value="${latest.slice(0, 4)}-01-01"></label>
-    <label>종료일<input required type="date" name="end" min="${first}" max="${latest}" value="${latest}"></label>
+    <label>데이터 기간<select name="months">
+      <option value="0">전체기간</option><option value="3">최근 3개월</option>
+      <option value="6">최근 6개월</option><option value="12" selected>최근 1년</option>
+    </select></label>
     <label>취합 기간<select name="interval">
       <option>일별</option><option>주별</option><option>월별</option><option>분기별</option><option>연도별</option>
     </select></label>
-    <small>LME 현금 정산가 (USD/t) · 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
+    <small>LME 현금 정산가와 Sb 로테르담 시세 (USD/t, 최근 공시 ${metals.antimony.latest_date}) · 최신 기준일 ${latest} · 시세가 없는 칸은 비워 둡니다. 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
     <output role="status"></output>
     <div><button type="button">닫기</button> <button type="submit">다운로드</button></div>
   </form>`;
@@ -96,11 +106,9 @@ export function bindExcel(app, metals, latest, loadYear) {
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    const { start, end, interval } = Object.fromEntries(new FormData(form));
-    if (start > end) {
-      status.textContent = '종료일을 시작일 이후로 선택하세요.';
-      return;
-    }
+    const { months, interval } = Object.fromEntries(new FormData(form));
+    const end = latest;
+    const start = rangeStart(end, Number(months), metals);
     submit.disabled = true;
     status.textContent = '시세를 취합하고 있습니다…';
     try {
