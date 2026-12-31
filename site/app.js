@@ -112,7 +112,7 @@ function settlementDots(series, pts) {
   const path = series.map((point, i) => point.settlement
     ? `M${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)}h0.01`
     : '').join('');
-  return path ? `<path d="${path}" stroke="#e9a339" stroke-width="4" stroke-linecap="round"/>` : '';
+  return path ? `<path d="${path}" stroke="#e9a339" stroke-width="${series.length > 365 ? 2 : 4}" stroke-linecap="round"/>` : '';
 }
 
 function invSeries(data) {
@@ -196,6 +196,7 @@ function renderHero(metal, latest, series) {
           <div class="hero__en">${en} · LME 3M ${price.settlement && mainPrice != null ? "정산" : "종가"} · USD/t</div>
         </div>
       </div>
+      ${expandButton(`data-expand="${metal}"`)}
     </div>
     <div class="hero__price-row">
       <span class="hero__price mono" data-copy="${mainPrice ?? ''}"><span class="hero__ccy">$</span>${fmt(mainPrice)}</span>
@@ -205,7 +206,7 @@ function renderHero(metal, latest, series) {
       <span>${mainChange != null ? (mainChange >= 0 ? '+$' : '−$') + fmt(Math.abs(mainChange)) : '—'}</span>
       ${pctVal != null ? `<span class="hero__pct">${fmtSigned(pctVal, 2)}%</span>` : ''}
     </div>
-    <div class="hero__spark" data-expand="${metal}">${sparkline(series, { height: 56, width: 320, strokeWidth: 1.5 })}</div>
+    <div class="graph">${overviewPlot(series, 30)}</div>
     <div class="hero__ohlc mono">
       <div><span class="lbl">시가 O</span><span data-copy="${tm.open ?? ''}">$${fmt(tm.open)}</span></div>
       <div><span class="lbl">고가 H</span><span data-copy="${tm.high ?? ''}">$${fmt(tm.high)}</span></div>
@@ -448,7 +449,7 @@ function renderMinorMetalSection(metal, ts, meta) {
           <div class="hero__en">${esc(meta.name_en)} · ${esc(meta.grade || '')} · USD/t</div>
         </div>
       </div>
-      <span class="badge-minor mono" title="LME 비상장">MINOR</span>
+      ${expandButton(`data-expand-minor="${metal}"`)}
     </div>
     <div class="hero__price-row">
       <span class="hero__price mono" data-copy="${mainPrice ?? ''}"><span class="hero__ccy">$</span>${fmt(mainPrice)}</span>
@@ -460,7 +461,7 @@ function renderMinorMetalSection(metal, ts, meta) {
       ${pct != null ? `<span class="hero__pct">${fmtSigned(pct, 2)}%</span>` : ''}
       <span class="lbl"> · vs prev pub.</span>
     </div>
-    <div class="hero__spark" data-expand-minor="${metal}">${sparkline(series, { height: 56, width: 320, strokeWidth: 1.5 })}</div>
+    <div class="graph">${overviewPlot(series, 30)}</div>
   </div>`;
 
   const sourceBlock = `<div class="block">
@@ -551,6 +552,96 @@ function overviewSeries(rows, days) {
   return priceSeries(rows, rows.length).filter(p => Date.parse(p.date) >= start);
 }
 
+function expandButton(attrs = '') {
+  return `<button class="expand" ${attrs} aria-label="전체 기간 차트 확대" title="전체 기간 차트 확대">
+    <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
+  </button>`;
+}
+
+function priceTip(point, row, pinned) {
+  const q = quote(row);
+  const pct = q.prev_close && q.change != null ? q.change / q.prev_close * 100 : null;
+  const lines = [
+    [row?.lme ? (point.settlement ? '3M 정산' : '3M 종가') : 'FOB', '$' + fmt(point.v)],
+    ['전일 대비', pct != null ? fmtSigned(pct) + '%' : null],
+    ['고가', q.high != null ? '$' + fmt(q.high) : null],
+    ['저가', q.low != null ? '$' + fmt(q.low) : null],
+    ['재고', row?.inventory?.current != null ? fmtInt(row.inventory.current) + ' t' : null],
+  ];
+  return `<b>${esc(point.date)}${pinned ? ' · 고정' : ''}</b>` +
+    lines.filter(([,v]) => v != null).map(([name,v]) => `<span>${name}<strong>${v}</strong></span>`).join('');
+}
+
+function bindInspection(plot, points, rows) {
+  if (!plot || points.length < 2) return;
+  const byDate = new Map(rows.map(r => [r.date, r]));
+  const cursor = plot.querySelector('.cursor');
+  const tip = cursor.querySelector('.price-tip');
+  const coords = plot.querySelector('polyline').points;
+  const last = points.length - 1;
+  let index = last, pinned = false;
+  let touchStart = null;
+  function show(i) {
+    index = Math.max(0, Math.min(i, last));
+    const p = points[index];
+    cursor.hidden = false;
+    cursor.style.left = (100 * index / last) + '%';
+    cursor.style.setProperty('--point-y', (100 * coords.getItem(index).y / 180) + '%');
+    cursor.classList.toggle('left', index > last / 2);
+    cursor.classList.toggle('pinned', pinned);
+    tip.innerHTML = priceTip(p, byDate.get(p.date), pinned);
+    plot.setAttribute('aria-valuenow', index);
+    plot.setAttribute('aria-valuetext', pointLabel(p) + ' $' + fmt(p.v));
+  }
+  function at(e) {
+    const rect = plot.getBoundingClientRect();
+    return Math.round((e.clientX - rect.left) * last / rect.width);
+  }
+  function clear() {
+    pinned = false;
+    cursor.hidden = true;
+  }
+  plot.onpointerdown = e => {
+    if (e.pointerType === 'mouse') return;
+    touchStart = { x: e.clientX };
+    plot.setPointerCapture(e.pointerId);
+    if (!pinned) show(at(e));
+  };
+  plot.onpointermove = e => {
+    if (touchStart && Math.abs(e.clientX - touchStart.x) > 4) {
+      touchStart.drag = true;
+      pinned = false;
+    }
+    if (!pinned) show(at(e));
+  };
+  plot.onpointerup = e => {
+    if (e.button !== 0) return;
+    if (pinned && !touchStart?.drag) clear();
+    else {
+      pinned = true;
+      show(at(e));
+    }
+    touchStart = null;
+  };
+  plot.onpointercancel = () => {
+    touchStart = null;
+    if (!pinned) clear();
+  };
+  plot.onpointerleave = plot.onblur = () => { if (!pinned) clear(); };
+  plot.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (pinned) clear();
+      else { pinned = true; show(index); }
+    } else if (e.key === 'ArrowLeft') show(index - 1);
+    else if (e.key === 'ArrowRight') show(index + 1);
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(last);
+    else return;
+    e.preventDefault();
+  };
+  plot.addEventListener('reset-price', clear);
+}
+
 function overviewPlot(points, days) {
   if (points.length < 2) return '<p>표시할 가격 자료가 부족합니다.</p>';
   const values = points.map(p => p.v);
@@ -562,9 +653,9 @@ function overviewPlot(points, days) {
   const line = coords.map(pair => pair.join(',')).join(' ');
   const labels = (points.length < 5 ? [0, 4] : ticks).map(i => {
     const date = points[Math.round(i * (points.length - 1) / 4)].date;
-    return `<span>${days === Infinity ? date.slice(0, 7) : date.slice(5).replace('-', '/')}</span>`;
+    return `<span>${days > 365 ? date.slice(0, 7) : date.slice(5).replace('-', '/')}</span>`;
   }).join('');
-  return `<div class="plot">
+  return `<div class="plot" tabindex="0" role="slider" aria-label="날짜별 시세, 방향키로 이동, Enter로 고정, Esc로 해제" aria-valuemin="0" aria-valuemax="${points.length - 1}" aria-valuenow="${points.length - 1}" aria-valuetext="${pointLabel(points.at(-1))} $${fmt(points.at(-1).v)}">
     ${ticks.map(i => `<div class="gridline" style="top:${i*25}%"><span>$${fmtInt(base + (4-i)*step)}</span></div>`).join('')}
     <svg viewBox="0 0 600 180" preserveAspectRatio="none">
       <defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#96a9bf" stop-opacity=".4"/><stop offset="1" stop-color="#96a9bf" stop-opacity="0"/></linearGradient></defs>
@@ -572,7 +663,7 @@ function overviewPlot(points, days) {
       <polyline points="${line}" stroke="#869cb6" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none"/>
       ${settlementDots(points, coords)}
     </svg>
-    <div class="dates">${labels}</div><div class="cursor" hidden><span></span></div>
+    <div class="dates">${labels}</div><div class="cursor" hidden><div class="price-tip"></div></div>
   </div>`;
 }
 
@@ -628,14 +719,14 @@ function bindOverview(app, manifest, metals, minors, news, tweaks) {
     const metrics = [['고가', q.high], ['저가', q.low], ['시가', q.open], ['현물 정산', latest?.settlement.cash], ['재고 (t)', latest?.inventory.current]];
     focus.innerHTML = `<div class="split">
       <button class="detail" data-go="${selected}">${meta.name_ko} (${meta.name_en}) <em>${meta.symbol}</em> ↗</button>
-      <div class="switch">${[[7,'1W'],[30,'1M'],[90,'3M'],[365,'1Y'],[Infinity,'전체']].map(([d,label]) =>
-        `<button data-days="${d}" aria-pressed="${days === d}">${label}</button>`).join('')}</div></div>
+      <div class="ranges"><div class="switch">${[[7,'1W'],[30,'1M'],[90,'3M'],[180,'6M'],[365,'1Y'],[1095,'3Y'],[1825,'5Y'],[Infinity,'전체']].map(([d,label]) =>
+        `<button data-days="${d}" aria-pressed="${days === d}">${label}</button>`).join('')}</div>${expandButton()}</div></div>
       <div class="price">$${fmt(q.close)}<small> / t</small> ${deltaBadge(q,true)}</div>
       <small>LME 3M ${q.settlement ? '정산' : '종가'} · USD/t</small>
-      <button class="graph" aria-label="차트 확대"></button>
+      <div class="graph"></div>
       <div class="metrics">${metrics.map(([label,v],i) => `<span>${label} <b>${v == null ? '—' : i === 4 ? fmtInt(v) : '$'+fmt(v)}</b></span>`).join('')}</div>`;
     const graph = focus.querySelector('.graph');
-    graph.onclick = () => app.querySelector(`[data-expand="${selected}"]`)?.click();
+    focus.querySelector('.expand').onclick = () => app.querySelector(`[data-expand="${selected}"]`)?.click();
     if (days > 90) {
       graph.textContent = '시계열 불러오는 중…';
       const full = await loadFullSeries(selected, manifest);
@@ -648,19 +739,7 @@ function bindOverview(app, manifest, metals, minors, news, tweaks) {
     }
     const points = overviewSeries(rows, days);
     graph.innerHTML = overviewPlot(points, days);
-    const plot = graph.querySelector('.plot');
-    if (!plot) return;
-    const cursor = plot.querySelector('.cursor');
-    plot.onpointermove = e => {
-      const rect = plot.getBoundingClientRect();
-      const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-      const i = Math.round(x * (points.length - 1));
-      cursor.hidden = false;
-      cursor.style.left = (100 * i / (points.length - 1)) + '%';
-      cursor.firstElementChild.style.right = x > .5 ? '4px' : 'auto';
-      cursor.firstElementChild.textContent = pointLabel(points[i]) + ' · $' + fmt(points[i].v);
-    };
-    plot.onpointerleave = () => cursor.hidden = true;
+    bindInspection(graph.querySelector('.plot'), points, rows);
   }
 
   const finder = app.querySelector('.finder');
@@ -723,7 +802,9 @@ function openChart(label, series, opts = {}) {
     return s;
   };
 
-  const W = 360, H = 200, padL = 56, padR = 12, padT = 16, padB = 28;
+  const W = Math.max(340, Math.round(window.innerWidth * .9) - 32);
+  const H = Math.max(200, Math.round(window.innerHeight * .9) - 160);
+  const padL = W > 600 ? 80 : 56, padR = 12, padT = 16, padB = 28;
   if (!series || series.length < 2) return null;
   const vals = series.map(p => p.v);
   const min = Math.min(...vals), max = Math.max(...vals);
@@ -735,7 +816,7 @@ function openChart(label, series, opts = {}) {
   const dArea = dLine + ` L ${pts[pts.length-1][0].toFixed(2)} ${(padT+innerH).toFixed(2)} L ${pts[0][0].toFixed(2)} ${(padT+innerH).toFixed(2)} Z`;
   const trending = vals[vals.length - 1] >= vals[0];
   const stroke = trending ? 'var(--up)' : 'var(--down)';
-  const ticks = [max, (max + min) / 2, min];
+  const ticks = Array.from({ length: 5 }, (_, i) => max - (max - min) * i / 4);
   const dates = series.map(p => p.date);
 
   const latest = series[series.length - 1];
@@ -762,7 +843,7 @@ function openChart(label, series, opts = {}) {
         <div><div class="lbl"><span data-readout="date">${esc(pointLabel(defaultRef))} → ${esc(pointLabel(latest))}</span></div><div class="val mono" data-readout="val">${fmtCcy(defaultRef.v)} → ${fmtCcy(latest.v)}</div></div>
         <div><div class="lbl"><span data-readout="dlbl">최신까지 변동 · vs latest</span></div><div class="val mono ${dirClass(initDelta)}" data-readout="delta">${fmtCcySigned(initDelta)} <span class="muted">(${fmtSigned(initDeltaPct, 2)}%)</span></div></div>
       </div>
-      <svg viewBox="0 0 ${W} ${H}" width="100%" height="200" style="touch-action:none">
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="touch-action:none" preserveAspectRatio="none">
         <defs><linearGradient id="exp-fill" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="${stroke}" stop-opacity="0.22"/><stop offset="100%" stop-color="${stroke}" stop-opacity="0"/>
         </linearGradient></defs>
@@ -791,10 +872,15 @@ function openChart(label, series, opts = {}) {
             </g>`;
           }).join('');
         })()}
-        <g data-hover style="display:none">
+        <g data-hover pointer-events="none" style="display:none">
           <line data-hover-line x1="0" x2="0" y1="${padT}" y2="${H-padB}" stroke="${stroke}" stroke-opacity="0.5" stroke-dasharray="2 3"/>
           <circle data-hover-dot cx="0" cy="0" r="4" fill="${stroke}" stroke="var(--bg-1)" stroke-width="1.5"/>
         </g>
+        ${Array.from({ length: W > 700 ? 5 : 1 }, (_, i) => {
+          const fraction = (i + 1) / (W > 700 ? 6 : 2);
+          const date = dates[Math.round(fraction * (dates.length - 1))];
+          return `<text x="${padL + fraction * innerW}" y="${H-8}" text-anchor="middle" class="chart-tick">${esc(date)}</text>`;
+        }).join('')}
         <text x="${padL}" y="${H-8}" class="chart-tick">${esc(dates[0])}</text>
         <text x="${W-padR}" y="${H-8}" text-anchor="end" class="chart-tick">${esc(dates[dates.length-1])}</text>
       </svg>
@@ -817,11 +903,7 @@ function openChart(label, series, opts = {}) {
     const rect = svg.getBoundingClientRect();
     const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
     const x = cx * (W / rect.width);
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const d = Math.abs(pts[i][0] - x);
-      if (d < bestD) { bestD = d; best = i; }
-    }
+    const best = Math.min(pts.length - 1, Math.max(0, Math.round((x - padL) / step)));
     const p = series[best];
     const [px, py] = pts[best];
     const d = latest.v - p.v;
@@ -879,6 +961,7 @@ function openChart(label, series, opts = {}) {
   }
 
   document.body.appendChild(overlay);
+  overlay.querySelector('.chart-overlay__close').focus({ preventScroll: true });
   return overlay;
 }
 
@@ -1008,6 +1091,18 @@ async function init() {
   const nav = app.querySelector('.app__nav');
 
   const overview = bindOverview(app, manifest, metals, minors, news, tweaks);
+  for (const [metal, ts] of Object.entries({ ...metals, ...minors })) {
+    const plot = scroller.querySelector(`.metal-section[data-metal="${metal}"] .plot`);
+    const points = metals[metal] ? priceSeries(ts.data)
+      : minorPriceSeries(ts.data, MINOR_METALS[metal].benchmark || 'fob_china');
+    bindInspection(plot, points, ts.data);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const overlay = document.querySelector('.chart-overlay');
+    if (overlay) overlay.remove();
+    else app.querySelectorAll('.plot').forEach(p => p.dispatchEvent(new Event('reset-price')));
+  });
   bindLongPress(app);
 
   const refreshBell = () => {

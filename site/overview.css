@@ -57,14 +57,13 @@ html,body { background:var(--bg-0) }
 .delta { font-weight:600; font-size:12px; vertical-align:middle; border-radius:30px; padding:4px 8px; white-space:nowrap; letter-spacing:0; margin-left:5px }
 .delta.up { color:var(--up); background:var(--up-soft) }
 .delta.down { color:var(--down); background:var(--down-soft) }
-.focus .graph { display:block; width:100%; padding:28px 70px 44px 0; cursor:crosshair }
+.graph { display:block; width:100%; padding:28px 70px 44px 0; cursor:crosshair }
 .plot { height:clamp(150px,22vh,315px); position:relative; color:var(--text-mute); font-size:12px }
 .plot svg,.gridline,.dates,.cursor { position:absolute; inset:0; width:100%; height:100% }
 .gridline { border-top:1px dashed var(--border); height:0 }
 .gridline span { position:absolute; left:102%; transform:translateY(-50%) }
 .dates { top:calc(100% + 9px); height:auto; bottom:auto }
 .cursor { width:1px; background:#91a5be; pointer-events:none }
-.cursor span { position:absolute; background:#24354a; padding:7px; white-space:nowrap; border-radius:6px; color:white }
 .metrics { border-top:1px solid var(--border); padding-top:15px; color:var(--text-mute); font-size:12px; flex-wrap:wrap }
 .metrics b { color:var(--text); font-weight:600 }
 .cards { display:grid; grid-template-columns:repeat(2,1fr); margin-top:var(--gap); gap:var(--gap) }
@@ -115,7 +114,7 @@ html,body { background:var(--bg-0) }
   .switch button { flex:1 }
   .price { font-size:24px }
   .plot,.metrics { font-size:11px }
-  .focus .graph { padding-right:53px }
+  .graph { padding-right:53px }
   .dates span:nth-child(even):not(:last-child) { display:none }
   .metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:9px }
   .metrics b { display:block }
@@ -140,4 +139,44 @@ html,body { background:var(--bg-0) }
   .focus .split { flex-wrap:wrap }
   .nav-pill__sym { width:18px }
   .nav-pill__price,.nav-pill__pct { font-size:10px }
+}
+
+/* In-place quote inspection and full-history view */
+.focus .split { flex-wrap:wrap }
+.ranges { display:flex; gap:6px; align-items:center; max-width:100% }
+.ranges .switch { min-width:0; margin:0; flex:1 }
+.ranges .switch button { flex:1; padding:6px clamp(5px,.55vw,10px) }
+.app .expand { display:grid; place-items:center; width:35px; height:35px; flex:none; border:1px solid var(--border); background:white; color:var(--text-soft); border-radius:8px }
+.app .expand:hover { background:var(--bg-3) }
+.plot { touch-action:pan-y pinch-zoom; user-select:none; outline-offset:6px }
+.plot:focus-visible { outline:2px solid var(--accent) }
+.cursor { z-index:1; background:#748aa6 }
+.cursor::after { content:''; position:absolute; top:var(--point-y); width:10px; height:10px; border:2px solid white; border-radius:50%; background:#738ca9; box-shadow:0 1px 4px #263b5060; transform:translate(-50%,-50%) }
+.cursor.pinned::after { background:#1a385d }
+.price-tip { position:absolute; left:12px; top:50%; transform:translateY(-50%); width:170px; padding:10px 12px; background:#fff; border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 18px #1d365129; text-align:left; font-size:12px; line-height:1.65; font-variant-numeric:tabular-nums; white-space:nowrap }
+.cursor.left .price-tip { left:auto; right:12px }
+.price-tip b { display:block; color:var(--accent); border-bottom:1px solid var(--border); margin-bottom:4px; padding-bottom:4px }
+.price-tip span { display:flex; justify-content:space-between; gap:4px }
+.price-tip strong { color:var(--text); font-weight:600 }
+.chart-overlay__panel { width:90vw; max-width:none; max-height:94dvh; overflow:auto; border-radius:14px }
+.chart-overlay__panel > svg { display:block; height:clamp(180px,calc(90dvh - 160px),90dvh); cursor:crosshair }
+.chart-overlay__close { width:34px; height:34px; border-radius:7px }
+.chart-overlay__title { font-size:17px }
+.chart-overlay__sub { font-size:12px }
+.chart-tick { font-size:12px }
+.chart-mk line { stroke-opacity:0; pointer-events:none }
+@media(max-width:670px) {
+  .ranges { width:100%; gap:4px }
+  .ranges .switch button { padding:7px 0; font-size:11px }
+  .price-tip { width:126px; padding:6px; font-size:11px; left:9px }
+  .cursor.left .price-tip { right:9px }
+  .chart-overlay { padding:6px }
+  .chart-overlay__panel { width:100%; padding:12px 8px }
+  .chart-overlay__readout { grid-template-columns:1fr }
+  .chart-overlay__readout .val { font-size:12px }
+  .chart-tick { font-size:9px }
+  .chart-overlay__panel > svg { height:clamp(170px,calc(90dvh - 205px),90dvh) }
+}
+@media(max-width:365px) {
+  .price-tip { width:114px; font-size:10px; padding:4px }
 }

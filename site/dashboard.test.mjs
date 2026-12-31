@@ -60,3 +60,19 @@ test('overview windows use the latest trading date and preserve settlement flags
   assert.equal(context.deltaBadge(context.quote(rows[0])), '');
   assert.match(context.deltaBadge({ change: -2, prev_close: 200 }), /−1.00%/);
 });
+
+test('price tips describe the selected quote and omit unavailable fields', () => {
+  const row = context.unflatten({ date: '2026-12-14', sett_3m: 777, lme_cash_close: 999,
+    inv_current: 0, lme_cash_change: 33, lme_cash_high: 888 });
+  const tip = context.priceTip(context.priceSeries([row])[0], row, true);
+  assert.match(tip, /2026-12-14 · 고정/);
+  assert.match(tip, /3M 정산/);
+  assert.match(tip, /0 t/);
+  assert.doesNotMatch(tip, /999|888|전일 대비|고가|저가/);
+  Object.assign(row.lme['3m'], { close: 101, change: 1, prev_close: 100, high: 110, low: 90 });
+  const close = context.priceTip(context.priceSeries([row])[0], row, false);
+  assert.match(close, /3M 종가/);
+  assert.match(close, /\+1.00%/);
+  assert.match(close, /110.00/);
+  assert.doesNotMatch(close, /고정|정산/);
+});
