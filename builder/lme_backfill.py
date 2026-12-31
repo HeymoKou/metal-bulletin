@@ -20,7 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from scraper.lme.prices import (
@@ -223,6 +223,15 @@ def _is_iso_date(s: str) -> bool:
         return False
 
 
+def recent_weekdays_covered(daily_dir: Path, today: date) -> bool:
+    # Conservative on exchange holidays. Missing weekdays keep hourly retries enabled.
+    for offset in range(1, 8):
+        day = today - timedelta(days=offset)
+        if day.weekday() < 5 and not (daily_dir / f"{day}.json").is_file():
+            return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["backfill", "validate", "fallback"], required=True)
@@ -230,9 +239,13 @@ def main():
     ap.add_argument("--date", type=str, default=None, help="fallback: explicit KST date YYYY-MM-DD")
     ap.add_argument("--daily-dir", type=Path, default=DAILY_DIR)
     ap.add_argument("--since", type=date.fromisoformat, help="backfill: earliest date inclusive")
+    ap.add_argument("--skip-if-covered", type=date.fromisoformat, metavar="KST_DATE")
     args = ap.parse_args()
 
     if args.mode == "backfill":
+        if args.skip_if_covered and recent_weekdays_covered(args.daily_dir, args.skip_if_covered):
+            logger.info("Recent weekdays covered, deferring historical reconciliation")
+            return
         backfill(args.daily_dir, since=args.since)
     elif args.mode == "validate":
         result = validate(args.daily_dir, max_dates=args.max_dates)

@@ -3,7 +3,8 @@ name: Collect Daily Metal Data
 on:
   schedule:
     # KST 09:00 ~ 19:00 매시 (UTC 00 ~ 10), 평일
-    - cron: '0 0-10 * * 1-5'
+    - cron: '0 0,10 * * 1-5'  # Always reconcile the full window at opening and closing
+    - cron: '0 1-9 * * 1-5'
     - cron: '10 1 * * 6'  # Saturday 10:10 KST
   workflow_dispatch:
 
@@ -66,7 +67,11 @@ jobs:
       - name: Recover missing trading days via westmetall
         run: |
           SINCE=$(TZ=Asia/Seoul date -d '45 days ago' +%F)
-          uv run python -m builder.lme_backfill --mode backfill --since "$SINCE"
+          args=()
+          if [[ "${{ github.event.schedule }}" == '0 1-9 * * 1-5' ]]; then
+            args+=(--skip-if-covered "$(TZ=Asia/Seoul date +%F)")
+          fi
+          uv run python -m builder.lme_backfill --mode backfill --since "$SINCE" "${args[@]}"
 
       - name: Fetch BOK ECOS exchange rates
         env:

@@ -1086,7 +1086,9 @@ async function init() {
     if (metal !== 'antimony') return loadYear(metal, year);
     const rows = await loadParquet(`${DATA_BASE}/series/${sb.series_dir || metal}/${year}.parquet?asof=${sb.latest_date}`);
     return rows.map(row => ({ date: row.date, settlement: { cash: num(row[region]) } }));
-  });
+  }, manifest.cash_revision
+    ? () => loadParquet(`${DATA_BASE}/cash.parquet?rev=${manifest.cash_revision}`)
+    : null, manifest.lme_cash_gaps);
   const scroller = app.querySelector('.app__scroller');
   const nav = app.querySelector('.app__nav');
 

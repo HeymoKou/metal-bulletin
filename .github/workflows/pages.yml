@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'scripts/check_cash.mjs'
       - 'data/**'
       - '.github/workflows/**'
       - 'builder/**'
@@ -60,6 +61,8 @@ jobs:
           cp site/*.html site/*.js site/*.css site/*.png site/*.svg _site/
           mkdir -p _site/data
           cp -R data/* _site/data/
+          uv run --frozen python -m builder.cash_export _site/data
+          node scripts/check_cash.mjs _site/data
 
       - name: Patch DATA_BASE for Pages root
         run: |

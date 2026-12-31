@@ -38,6 +38,30 @@ export async function cashRows(metals, start, end, interval, loadYear) {
     )]);
 }
 
+// Keep the same grouping, null handling and date bounds as the yearly reader.
+export async function exportRows(metals, start, end, interval, loadYear, loadCash) {
+  if (loadCash) {
+    try {
+      const years = new Map();
+      const rows = await loadCash();
+      if (!rows.length || !Object.keys(metals).every(key => Object.hasOwn(rows[0], key))) {
+        throw new Error('Incomplete Cash export');
+      }
+      for (const row of rows) {
+        if (row.date < start || row.date > end) continue;
+        const year = Number(row.date.slice(0, 4));
+        if (!years.has(year)) years.set(year, []);
+        years.get(year).push(row);
+      }
+      return await cashRows(metals, start, end, interval, (metal, year) =>
+        (years.get(year) || []).map(row => ({ date: row.date, settlement: { cash: row[metal] } })));
+    } catch (error) {
+      console.warn('Cash export unavailable, using yearly data', error);
+    }
+  }
+  return cashRows(metals, start, end, interval, loadYear);
+}
+
 async function excelLibrary() {
   if (!window.ExcelJS) {
     await new Promise((resolve, reject) => {
@@ -78,7 +102,7 @@ export function rangeStart(end, months, metals) {
   return date.toISOString().slice(0, 10);
 }
 
-export function bindExcel(app, metals, latest, loadYear) {
+export function bindExcel(app, metals, latest, loadYear, loadCash, gaps = []) {
   const dialog = document.createElement('dialog');
   dialog.className = 'excel';
   dialog.innerHTML = `<form>
@@ -99,11 +123,23 @@ export function bindExcel(app, metals, latest, loadYear) {
       <label><input type="radio" name="interval" value="연도별">연도별</label>
     </fieldset>
     <small>LME 현금 정산가와 ${metals.antimony.name_ko} 시세 (USD/t, 최근 공시 ${metals.antimony.latest_date}) · 최신 기준일 ${latest} · 시세가 없는 칸은 비워 둡니다. 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
+    <small class="coverage" hidden></small>
     <output role="status"></output>
     <div><button type="button">닫기</button> <button type="submit">다운로드</button></div>
   </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector('form');
+  const coverage = form.querySelector('.coverage');
+  function showCoverage() {
+    const start = rangeStart(latest, Number(form.elements.months.value), metals);
+    const missing = gaps.filter(([a, b]) => b >= start && a <= latest);
+    coverage.hidden = !missing.length;
+    coverage.textContent = missing.length
+      ? 'LME 자료 공백 ' + missing.map(pair => pair.join(' ~ ')).join(', ') + ' · 이 기간을 제외한 평균입니다.'
+      : '';
+  }
+  form.addEventListener('change', showCoverage);
+  showCoverage();
   const status = form.querySelector('output');
   const submit = form.querySelector('[type=submit]');
   app.querySelector('#excel').onclick = () => {
@@ -120,7 +156,7 @@ export function bindExcel(app, metals, latest, loadYear) {
     submit.disabled = true;
     status.textContent = '시세를 취합하고 있습니다…';
     try {
-      const [lib, rows] = await Promise.all([excelLibrary(), cashRows(metals, start, end, interval, loadYear)]);
+      const [lib, rows] = await Promise.all([excelLibrary(), exportRows(metals, start, end, interval, loadYear, loadCash)]);
       if (!rows.length) throw new Error('선택한 기간에 시세가 없습니다.');
       const buffer = await workbook(lib, metals, interval, rows);
       if (!dialog.open) return;

@@ -100,3 +100,18 @@ npm run smoke
 ## 추가 문서
 - [docs/architecture.md](docs/architecture.md) — 시스템 다이어그램 (mermaid)
 - [CLAUDE.md](CLAUDE.md) — 다음 세션용 컨텍스트
+
+### 수집 최적화와 엑셀 검증
+
+평일 KST 09시·19시, 토요일 및 수동 수집은 Westmetall에서 최근 45일의 공백을 확인합니다. 평일 10~18시에는 직전 7일 중 평일 5일의 일별 파일이 모두 있으면 Westmetall 조회만 생략합니다. 휴장일도 파일이 없으면 재시도합니다. NH, 환율 및 KOMIS 작업은 그대로 실행합니다.
+
+Pages 빌드는 배포용 복사본에 6종 Cash 정산가와 Sb 공시가를 담은 `cash.parquet`을 생성합니다. 14일 이상 연속으로 6종 모두 관측값이 없는 내부 구간은 엑셀 대화상자에서 안내합니다. 개별 휴장일을 판정하지 않으며 누락된 가격은 임의로 채우지 않습니다. 통합 파일이 없거나 로드에 실패하면 연도별 파일을 사용합니다.
+
+로컬에서 다음 명령으로 기간 4종과 집계 단위 5종의 전체 결과를 대조할 수 있습니다. 측정 시간은 파일 읽기와 집계까지입니다.
+
+```bash
+stage=$(mktemp -d)
+cp -R data/series data/manifest.json "$stage/"
+uv run --frozen python -m builder.cash_export "$stage"
+node scripts/check_cash.mjs "$stage"
+```

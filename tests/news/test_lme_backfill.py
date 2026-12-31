@@ -179,3 +179,14 @@ def test_backfill_recovers_delayed_rows_within_window(tmp_path, monkeypatch):
     assert backfill(tmp_path, since=date(2026, 12, 30)) == 1
     assert (tmp_path / "2026-12-30.json").exists()
     assert not (tmp_path / "2026-12-29.json").exists()
+
+
+def test_intraday_coverage_across_year_boundary(tmp_path):
+    from builder.lme_backfill import recent_weekdays_covered
+
+    today = date(2027, 1, 4)
+    for day in ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"]:
+        (tmp_path / f"{day}.json").touch()
+    assert recent_weekdays_covered(tmp_path, today)
+    (tmp_path / "2026-12-29.json").unlink()
+    assert not recent_weekdays_covered(tmp_path, today)
