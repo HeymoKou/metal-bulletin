@@ -83,13 +83,21 @@ export function bindExcel(app, metals, latest, loadYear) {
   dialog.className = 'excel';
   dialog.innerHTML = `<form>
     <strong>엑셀 다운로드</strong>
-    <label>데이터 기간<select name="months">
-      <option value="0">전체기간</option><option value="3">최근 3개월</option>
-      <option value="6">최근 6개월</option><option value="12" selected>최근 1년</option>
-    </select></label>
-    <label>취합 기간<select name="interval">
-      <option>일별</option><option>주별</option><option>월별</option><option>분기별</option><option>연도별</option>
-    </select></label>
+    <fieldset>
+      <legend>데이터 기간</legend>
+      <label><input type="radio" name="months" value="0">전체기간</label>
+      <label><input type="radio" name="months" value="3">최근 3개월</label>
+      <label><input type="radio" name="months" value="6">최근 6개월</label>
+      <label><input type="radio" name="months" value="12" checked>최근 1년</label>
+    </fieldset>
+    <fieldset>
+      <legend>취합 기간</legend>
+      <label><input type="radio" name="interval" value="일별" checked>일별</label>
+      <label><input type="radio" name="interval" value="주별">주별</label>
+      <label><input type="radio" name="interval" value="월별">월별</label>
+      <label><input type="radio" name="interval" value="분기별">분기별</label>
+      <label><input type="radio" name="interval" value="연도별">연도별</label>
+    </fieldset>
     <small>LME 현금 정산가와 ${metals.antimony.name_ko} 시세 (USD/t, 최근 공시 ${metals.antimony.latest_date}) · 최신 기준일 ${latest} · 시세가 없는 칸은 비워 둡니다. 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
     <output role="status"></output>
     <div><button type="button">닫기</button> <button type="submit">다운로드</button></div>
