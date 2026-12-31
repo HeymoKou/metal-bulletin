@@ -10,7 +10,7 @@ NH선물 PDF + westmetall fallback + 철강금속신문 RSS → Apache Parquet �
 ### 가격 (LME 6종 + minor)
 - **Primary:** NH선물 Daily Metal Bulletin (https://www.futures.co.kr) — full schema (LME Cash/3M OHLC, bid/ask, OI, 정산가 + 선물커브, 재고 반입/반출/CW, SHFE 프리미엄, KRW 환산)
 - **Fallback:** westmetall.com — KR 공휴일/NH 미발행 시 자동 (settlement + inventory minimal)
-- **광물:** Cu, Al, Zn, Ni, Pb, Sn (LME) + Sb (KOMIS 중국 FOB 99.65% 잉곳, 기존 Rotterdam 이력 별도 보관)
+- **광물:** Cu, Al, Zn, Ni, Pb, Sn (LME) + Sb (KOMIS 중국 FOB 99.65% 잉곳, 2001년부터 공시일 기준)
 - **이력:** 2008-01-02 ~ 현재 (NH 종가 이력은 2015-10-01부터)
 - **환율:** 한국은행 ECOS (USD/EUR/CNY) → PDF 내장 → null (`krw.source` 추적)
 

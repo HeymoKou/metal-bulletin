@@ -3,7 +3,7 @@
 - Settlement monthly_avg ↔ prev_monthly_avg swap (parser fix + raw/series migration)
 - News source narrowed to snmnews-only + PPS added
 - classify bypass for source=pps
-- Sb uses the manifest benchmark with Rotterdam fallback
+- Sb uses the manifest benchmark for FOB China
 
 Each block fails loudly on regression rather than silently drifting.
 """
@@ -153,7 +153,7 @@ def test_classifier_still_filters_non_pps_irrelevant():
 def test_sb_frontend_uses_manifest_benchmark():
     js = (ROOT / "site" / "app.js").read_text(encoding="utf-8")
     assert "meta.series_dir || metal" in js
-    assert "meta.benchmark || 'rotterdam'" in js
+    assert "meta.benchmark || 'fob_china'" in js
     assert "mainPrice = latest[region]" in js
     assert "close = latest?.[region]" in js
     assert "minorPriceSeries(data, region, data.length)" in js
@@ -214,7 +214,9 @@ def test_manifest_has_monthly_6m_per_metal():
             assert r["days"] > 0
 
 
-def test_antimony_series_has_rotterdam_column():
-    """Sb series must include rotterdam (legacy archive)."""
-    t = pq.read_table(DATA / "series" / "antimony" / "latest.parquet")
-    assert "rotterdam" in t.column_names
+def test_antimony_series_is_fob_only():
+    root = DATA / "series" / "antimony"
+    latest = pq.read_table(root / "latest.parquet")
+    assert latest.column_names == ["date", "fob_china", "_source"]
+    assert latest.column("fob_china").null_count == 0
+    assert set(latest.column("_source").to_pylist()) == {"KOMIS / Asian Metal"}

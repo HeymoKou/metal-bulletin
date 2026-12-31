@@ -15,7 +15,7 @@ INFO = {
     "prcUnitCdNm": "USD",
     "weigUnitCd": "mt",
 }
-START = date(2024, 1, 1)
+START = date(2001, 1, 1)
 
 
 def fetch(start, end):
@@ -72,9 +72,19 @@ def read(path, today):
     return validate(packet["prices"], today)
 
 
+def check_history(prices, today):
+    # Older KOMIS records were published weekly, then several times per week.
+    for year in range(START.year, today.year):
+        minimum = 45 if year <= 2003 else 80 if year <= 2010 else 200
+        if sum(day.startswith(str(year)) for day in prices) < minimum:
+            raise ValueError(f"incomplete Sb year {year}")
+
+
 def collect(path, today):
     prices = read(path, today) if path.exists() else {}
-    start = max(START.year, today.year - 1) if prices else START.year
+    start = START.year
+    if prices and min(prices).startswith(str(START.year)):
+        start = max(start, min(int(max(prices)[:4]), today.year - 1))
     for year in range(start, today.year + 1, 3):
         end = min(year + 2, today.year)
         fresh = parse(fetch(year, end), today)
@@ -83,9 +93,7 @@ def collect(path, today):
         if any(day not in fresh for day in prices if year <= int(day[:4]) <= end):
             raise ValueError("incomplete Sb refresh")
         prices.update(fresh)
-    for year in range(START.year, today.year):
-        if sum(day.startswith(str(year)) for day in prices) < 200:
-            raise ValueError("incomplete Sb year")
+    check_history(prices, today)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(dict(code=819, info=INFO, prices=prices), sort_keys=True))
     tmp.replace(path)

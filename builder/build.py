@@ -295,10 +295,12 @@ MINOR_METALS = {
         "name_ko": "안티몬",
         "name_en": "Antimony",
         "grade": "99.65% min ingot",
-        "schema": "minor_regional",  # FE marker: regional columns, no LME OHLC
-        "regions": ["exw_china", "fob_china", "port_india", "rotterdam", "baltimore"],
-        "source": "scrapmonster",
-        "update_freq": "monthly",
+        "schema": "minor_fob",
+        "series_dir": "antimony",
+        "regions": ["fob_china"],
+        "benchmark": "fob_china",
+        "source": "KOMIS / Asian Metal",
+        "update_freq": "daily",
     },
 }
 
@@ -311,10 +313,6 @@ def _augment_manifest_with_minor(manifest: dict, data_dir: Path) -> dict:
     minor: dict = {}
     for key, meta in MINOR_METALS.items():
         mdir = series_dir / key
-        if key == "antimony" and (series_dir / "antimony_komis/latest.parquet").is_file():
-            mdir = series_dir / "antimony_komis"
-            meta = {**meta, "series_dir": mdir.name, "regions": ["fob_china"],
-                    "benchmark": "fob_china", "source": "KOMIS / Asian Metal", "update_freq": "daily"}
         if not mdir.exists():
             continue
         years = sorted(

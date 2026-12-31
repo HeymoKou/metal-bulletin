@@ -1,4 +1,4 @@
-"""Validate the private Sb packet before building a separate FOB China series."""
+"""Validate the private Sb packet before building the FOB China series."""
 
 import argparse
 from datetime import date, datetime, timedelta
@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from builder.sb_build import load_existing, write_series
-from scraper.sb_collect import START, read
+from scraper.sb_collect import check_history, read
 
 SOURCE = "KOMIS / Asian Metal"
 
@@ -16,24 +16,22 @@ def verified_prices(packet, today):
     latest = max(prices)
     if date.fromisoformat(latest) < today - timedelta(days=10):
         raise ValueError("Sb quotes stale")
-    for year in range(START.year, today.year):
-        if sum(day.startswith(str(year)) for day in prices) < 200:
-            raise ValueError("Sb year incomplete")
+    check_history(prices, today)
     return prices
 
 
 def build(packet, data_dir, today, *, audit=False):
     prices = verified_prices(packet, today)
     latest = max(prices)
-    target = data_dir / "series" / "antimony_komis"
+    target = data_dir / "series" / "antimony"
     existing = load_existing(target)
     if existing.keys() - prices.keys():
         raise ValueError("Sb packet missing archived dates")
-    changed = sum(existing.get(d, {}).get("fob_china") != v for d, v in prices.items())
+    rows = {d: {"date": d, "fob_china": v, "_source": SOURCE} for d, v in prices.items()}
+    changed = sum(existing.get(d) != row for d, row in rows.items())
     if audit and changed:
         raise ValueError("Sb archive behind inbox")
     if not audit and (changed or not (target / "latest.parquet").exists()):
-        rows = {d: {"date": d, "fob_china": v, "_source": SOURCE} for d, v in prices.items()}
         write_series(rows, target)
     print(f"Sb verified={len(prices)} changed={changed} latest={latest}")
 

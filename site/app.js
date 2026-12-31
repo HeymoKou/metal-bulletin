@@ -16,7 +16,7 @@ import { DATA_BASE } from './config.js';
 // These are populated in init() after manifest loads; modules use them via closures.
 let METALS = {};       // LME 6종 { copper: { symbol, unit, name_ko, name_en, years }, ... }
 let METAL_ORDER = [];  // canonical render order
-let MINOR_METALS = {}; // 비철 LME 비상장 minor (Sb 등) — schema=minor_regional
+let MINOR_METALS = {}; // 비철 LME 비상장 minor (Sb 등) — schema=minor_fob
 let MINOR_ORDER = [];
 
 // hyparquet returns BigInt for int64 columns — coerce to Number for JS math.
@@ -403,11 +403,7 @@ function renderMetalSection(metal, ts) {
 
 // --- Minor metal (Sb 등) — LME 비상장 regional schema ---
 const REGION_LABEL = {
-  exw_china:   { ko: '중국 EXW',    en: 'EXW China' },
   fob_china:   { ko: '중국 FOB',    en: 'FOB China' },
-  port_india:  { ko: '인도 도착',   en: 'India CIF' },
-  rotterdam:   { ko: '로테르담',    en: 'Rotterdam' },
-  baltimore:   { ko: '볼티모어',    en: 'Baltimore' },
 };
 
 async function loadMinorLatest(metal) {
@@ -417,16 +413,12 @@ async function loadMinorLatest(metal) {
   const rows = await loadParquet(url);
   return rows.map(r => ({
     date: r.date,
-    exw_china:  num(r.exw_china),
     fob_china:  num(r.fob_china),
-    port_india: num(r.port_india),
-    rotterdam:  num(r.rotterdam),
-    baltimore:  num(r.baltimore),
     _source:    r._source,
   })).sort((a, b) => a.date < b.date ? 1 : -1);
 }
 
-function minorPriceSeries(data, region = 'rotterdam', count = 24) {
+function minorPriceSeries(data, region = 'fob_china', count = 24) {
   return data.slice(0, count).reverse()
     .map(d => ({ date: d.date, v: d[region] != null ? d[region] : null }))
     .filter(p => p.v != null);
@@ -438,7 +430,7 @@ function renderMinorMetalSection(metal, ts, meta) {
   const ko = meta.name_ko;
   if (!latest) return `<section class="metal-section metal-section--minor" data-metal="${metal}" data-screen-label="${sym} ${ko}"></section>`;
 
-  const region = meta.benchmark || 'rotterdam';
+  const region = meta.benchmark || 'fob_china';
   const series = minorPriceSeries(ts.data, region, 24);
   const mainPrice = latest[region];
   const prev = ts.data[1]?.[region] ?? null;
@@ -446,7 +438,6 @@ function renderMinorMetalSection(metal, ts, meta) {
   const dir = dirClass(change);
   const pct = (change != null && prev) ? (change / prev * 100) : null;
 
-  const regions = meta.regions || Object.keys(REGION_LABEL);
 
   const hero = `<div class="hero hero--price">
     <div class="hero__top">
@@ -472,28 +463,12 @@ function renderMinorMetalSection(metal, ts, meta) {
     <div class="hero__spark" data-expand-minor="${metal}">${sparkline(series, { height: 56, width: 320, strokeWidth: 1.5 })}</div>
   </div>`;
 
-  const regionsBlock = `<div class="block">
+  const sourceBlock = `<div class="block">
     <div class="block__h">
-      <span class="block__h-ko">지역별 시세</span>
-      <span class="block__h-en">Regional · USD/t</span>
+      <span class="block__h-ko">중국 FOB · 안티모니 잉곳</span>
+      <span class="block__h-en">USD/t</span>
     </div>
-    <div class="kv-grid kv-grid--2">
-      ${regions.map(r => {
-        const lbl = REGION_LABEL[r];
-        const v = latest[r];
-        const prevV = ts.data[1]?.[r];
-        const ch = (v != null && prevV != null) ? v - prevV : null;
-        return row(lbl.ko, lbl.en, v, {
-          dim: v == null,
-          prefix: '$',
-          dir: dirClass(ch),
-        });
-      }).join('')}
-    </div>
-    <div class="block__note">
-      <span class="dot dot--dim"></span>
-      LME 비상장 · 출처 ${esc(latest._source || meta.source || '—')} · ${esc(meta.update_freq || 'monthly')} 갱신
-    </div>
+    <div class="block__note">출처 ${esc(meta.source)} · 공시일 기준</div>
   </div>`;
 
   const metaBlock = `<div class="block block--meta">
@@ -506,7 +481,7 @@ function renderMinorMetalSection(metal, ts, meta) {
 
   return `<section class="metal-section metal-section--minor" data-metal="${metal}" data-screen-label="${sym} ${ko}">
     ${hero}
-    ${regionsBlock}
+    ${sourceBlock}
     ${metaBlock}
   </section>`;
 }
@@ -534,7 +509,7 @@ function renderNav(metals, minors) {
     const ts = minors[m];
     const latest = ts && ts.data && ts.data[0];
     const meta = MINOR_METALS[m];
-    const region = meta.benchmark || 'rotterdam';
+    const region = meta.benchmark || 'fob_china';
     const close = latest?.[region];
     const prev = ts?.data?.[1]?.[region];
     const change = (close != null && prev != null) ? close - prev : null;
@@ -845,7 +820,7 @@ async function init() {
       ${MINOR_ORDER.map(m => renderMinorMetalSection(m, minors[m], MINOR_METALS[m])).join('')}
       <footer class="app__footer">
         <div class="mono">END · 데이터 끝</div>
-        <div class="lbl">Source: NH선물 · LME · SHFE · BOK · scrapmonster (minor) · 철강금속신문 (RSS) · 마감 기준</div>
+        <div class="lbl">Source: NH선물 · LME · SHFE · BOK · KOMIS / Asian Metal (Sb) · 철강금속신문 (RSS) · 마감 기준</div>
         <div class="lbl">Format: Apache Parquet · ${manifest?.total_days || '—'}일 · ${manifest?.years?.[0] || '—'}~${manifest?.years?.[manifest.years.length - 1] || '—'}</div>
       </footer>
     </div>
@@ -855,14 +830,14 @@ async function init() {
 
   const app = document.getElementById('root');
   const sb = MINOR_METALS.antimony;
-  const region = sb.benchmark || 'rotterdam';
+  const region = sb.benchmark || 'fob_china';
   const exportMetals = {
     ...METALS,
     antimony: { ...sb, name_ko: '안티몬 Sb · ' + REGION_LABEL[region].ko },
   };
   bindExcel(app, exportMetals, latestDate, async (metal, year) => {
     if (metal !== 'antimony') return loadYear(metal, year);
-    const rows = await loadParquet(`${DATA_BASE}/series/${sb.series_dir || metal}/${year}.parquet`);
+    const rows = await loadParquet(`${DATA_BASE}/series/${sb.series_dir || metal}/${year}.parquet?asof=${sb.latest_date}`);
     return rows.map(row => ({ date: row.date, settlement: { cash: num(row[region]) } }));
   });
   const scroller = app.querySelector('.app__scroller');
@@ -966,7 +941,7 @@ async function init() {
       const data = minors[m]?.data;
       if (!data?.length) return;
       const meta = MINOR_METALS[m];
-      const region = meta.benchmark || 'rotterdam';
+      const region = meta.benchmark || 'fob_china';
       const series = minorPriceSeries(data, region, data.length);
       const title = `${meta.name_ko} · ${meta.symbol} ${REGION_LABEL[region].en}`;
       const overlay = openChart(title, series);

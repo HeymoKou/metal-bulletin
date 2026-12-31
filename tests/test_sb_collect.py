@@ -33,6 +33,7 @@ def test_reject_invalid_chart(bad):
 
 
 def test_sb_refresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(sb, "START", date(2024, 1, 1))
     packet = tmp_path / "sb.json"
     today = date(2024, 1, 4)
     raw = chart()
@@ -46,8 +47,8 @@ def test_sb_refresh(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         sb.collect(packet, today)
     assert packet.read_bytes() == before
-    rows = load_existing(tmp_path / "series" / "antimony_komis")
+    rows = load_existing(tmp_path / "series" / "antimony")
     assert rows["2024-01-03"]["fob_china"] == 10500
-    assert rows["2024-01-03"]["rotterdam"] is None
+    assert set(rows["2024-01-03"]) == {"date", "fob_china", "_source"}
     with pytest.raises(ValueError):
         build(packet, tmp_path, date(2024, 2, 1))
