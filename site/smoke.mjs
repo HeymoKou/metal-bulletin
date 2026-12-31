@@ -10,11 +10,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 
 const manifest = JSON.parse(await readFile(resolve(ROOT, 'data/manifest.json'), 'utf8'));
+const sbDir = manifest.minor_metals.antimony.series_dir;
 const cases = [
   'data/series/copper/latest.parquet',
   'data/series/copper/2025.parquet',
   'data/series/tin/latest.parquet',
   'data/series/antimony/latest.parquet',
+  ...(sbDir ? [`data/series/${sbDir}/latest.parquet`] : []),
   'data/exchange.parquet',
   `data/raw/${manifest.years.at(-1)}.parquet`,
   `data/news/${manifest.news.available_years.at(-1)}.parquet`,

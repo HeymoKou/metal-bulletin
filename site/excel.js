@@ -90,7 +90,7 @@ export function bindExcel(app, metals, latest, loadYear) {
     <label>취합 기간<select name="interval">
       <option>일별</option><option>주별</option><option>월별</option><option>분기별</option><option>연도별</option>
     </select></label>
-    <small>LME 현금 정산가와 Sb 로테르담 시세 (USD/t, 최근 공시 ${metals.antimony.latest_date}) · 최신 기준일 ${latest} · 시세가 없는 칸은 비워 둡니다. 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
+    <small>LME 현금 정산가와 ${metals.antimony.name_ko} 시세 (USD/t, 최근 공시 ${metals.antimony.latest_date}) · 최신 기준일 ${latest} · 시세가 없는 칸은 비워 둡니다. 주별(월~일) 이상은 선택 범위 내 거래일 평균을 마지막 거래일로 표시합니다.</small>
     <output role="status"></output>
     <div><button type="button">닫기</button> <button type="submit">다운로드</button></div>
   </form>`;
