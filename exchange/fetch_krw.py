@@ -64,6 +64,9 @@ def merge_rates(existing: list[dict], new: list[dict]) -> list[dict]:
 
 
 def run(data_dir: Path, api_key: str, start_date: str | None = None):
+    if not api_key or not api_key.strip():
+        print("ECOS_API_KEY missing, skipping exchange update")
+        return
     data_dir.mkdir(parents=True, exist_ok=True)
     out_path = data_dir / "exchange.bok.json"
 
@@ -90,7 +93,7 @@ def run(data_dir: Path, api_key: str, start_date: str | None = None):
         try:
             fetched = fetch_currency(api_key, meta["item_code"], window_start, end_date)
         except Exception as e:
-            print(f"  {code}: fetch error ({e}); 기존 데이터 보존")
+            print(f"  {code}: fetch error ({type(e).__name__}); 기존 데이터 보존")
             out_currencies[code] = prev or {"item_code": meta["item_code"], "rates": []}
             continue
 
@@ -124,7 +127,4 @@ if __name__ == "__main__":
                     help="강제 시작일 (예: 2015-01-01). 미지정시 incremental.")
     args = ap.parse_args()
     api_key = os.environ.get("ECOS_API_KEY", "")
-    if not api_key:
-        print("ERROR: ECOS_API_KEY environment variable not set")
-        exit(1)
     run(args.data_dir, api_key, args.start_date)

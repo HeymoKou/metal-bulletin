@@ -1,6 +1,8 @@
 import argparse
 import json
 import re
+from datetime import date
+from math import isfinite
 from pathlib import Path
 
 import pdfplumber
@@ -125,6 +127,24 @@ def parse_pdf(pdf_path: Path) -> dict:
         pdf.close()
 
 
+def complete_prices(data: dict, *, settlement_only: bool = False) -> bool:
+    """Require inventory and settlement for six metals, plus 3M closing quotes for NH."""
+    for metal in METALS_ORDER:
+        block = data.get("metals", {}).get(metal, {})
+        settlement = block.get("settlement") or {}
+        close = ((block.get("lme") or {}).get("3m") or {}).get("close")
+        inventory = (block.get("inventory") or {}).get("current")
+        if type(inventory) not in (int, float) or not isfinite(inventory) or inventory < 0:
+            return False
+        required = [settlement.get("cash"), settlement.get("3m")]
+        if not settlement_only:
+            required.append(close)
+        for value in required:
+            if type(value) not in (int, float) or not isfinite(value) or value <= 0:
+                return False
+    return True
+
+
 def run(mode: str, data_dir: Path, tmp_dir: Path):
     daily_dir = data_dir / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
@@ -147,9 +167,18 @@ def run(mode: str, data_dir: Path, tmp_dir: Path):
         try:
             data = parse_pdf(pdf_path)
             actual_date = data["date"]
+            if date.fromisoformat(actual_date).isoformat() != actual_date or actual_date != entry["date"]:
+                raise ValueError("invalid or mismatched date")
+            if not complete_prices(data):
+                raise ValueError("incomplete LME prices")
             out_path = daily_dir / f"{actual_date}.json"
-            if out_path.exists() and json.loads(out_path.read_text()).get("_source") != "westmetall":
-                continue
+            if out_path.exists():
+                try:
+                    previous = json.loads(out_path.read_text())
+                except json.JSONDecodeError:
+                    previous = {}
+                if previous.get("date") == actual_date and previous.get("_source") != "westmetall" and complete_prices(previous):
+                    continue
             out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
             parsed += 1
             print(f"Parsed: {actual_date}")

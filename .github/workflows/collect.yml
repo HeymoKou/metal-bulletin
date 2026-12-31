@@ -9,11 +9,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: metal-data-main
+  cancel-in-progress: false
+
 jobs:
   collect:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5 (Node 24)
+        with:
+          ref: main  # A queued writer must start at the latest commit.
 
       - name: Skip if today already collected
         id: gate
@@ -33,19 +39,22 @@ jobs:
 
       - name: Install dependencies
         if: steps.gate.outputs.skip != 'true'
-        run: uv sync
+        run: uv sync --frozen
 
       - name: Restore daily/ from raw archive
         if: steps.gate.outputs.skip != 'true'
         run: |
-          # builder.load_dailies handles raw → daily; do it explicitly so scraper's
-          # existing_dates() check sees prior dates and only fetches new ones.
+          # Restore only the recovery window. The builder merges with the full archive.
           mkdir -p data/daily
           uv run python -c "
           from pathlib import Path
-          import json, pyarrow.parquet as pq
+          from datetime import date, timedelta
+          import pyarrow.parquet as pq
+          since = (date.today() - timedelta(days=45)).isoformat()
           for f in sorted(Path('data/raw').glob('*.parquet')):
-              for row in pq.read_table(f).to_pylist():
+              if f.stem < since[:4]:
+                  continue
+              for row in pq.read_table(f, filters=[('date', '>=', since)]).to_pylist():
                   out = Path('data/daily') / f'{row[\"date\"]}.json'
                   if not out.exists():
                       out.write_text(row['json'])
@@ -90,6 +99,12 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: uv run python -m builder.build --data-dir data
 
+      - name: Rebuild inventory events and refresh available years
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          uv run python -m builder.events_build
+          uv run python -m builder.news_manifest
+
       - name: KOMIS cross-validation
         if: steps.gate.outputs.skip != 'true'
         continue-on-error: true  # KOMIS outage must not block daily build
@@ -105,9 +120,8 @@ jobs:
             echo "No changes to commit"
           else
             git commit -m "data: $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST"
-            git push
+            bash scripts/push_data.sh
           fi
-
 
       - name: Detect stale metal prices
         run: |

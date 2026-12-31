@@ -43,12 +43,22 @@ def test_retry_empty_listing_and_upgrade_only_fallback(tmp_path, monkeypatch):
     daily = tmp_path / "daily"
     daily.mkdir()
     (daily / "2026-05-01.json").write_text('{"_source":"westmetall"}')
-    (daily / "2026-04-30.json").write_text('{}')
+    import json
+
+    metals = {m: {"inventory": {"current": 50}, "lme": {"3m": {"close": 100}}, "settlement": {"cash": 99, "3m": 101}}
+              for m in parse.METALS_ORDER}
+    (daily / "2026-04-30.json").write_text(json.dumps({"date": "2026-04-30", "metals": metals}))
     monkeypatch.setattr(download, "create_session", lambda: None)
     monkeypatch.setattr(download, "fetch_page", lambda s, p, search=False: SAMPLE_HTML if search else "")
     monkeypatch.setattr(download, "download_pdf", lambda s, url, dest: dest.write_bytes(b"%PDF-"))
-    monkeypatch.setattr(parse, "parse_pdf", lambda path: {"date": path.stem})
+    monkeypatch.setattr(parse, "parse_pdf", lambda path: {"date": path.stem, "metals": metals})
     entries = download.run("latest", tmp_path, tmp_path)
     assert [e["date"] for e in entries] == ["2026-05-01"]
+    incomplete = dict(metals, copper=dict(metals["copper"], inventory={}))
+    with monkeypatch.context() as patch:
+        patch.setattr(parse, "parse_pdf", lambda path: {"date": path.stem, "metals": incomplete})
+        parse.run("latest", tmp_path, tmp_path)
+        assert "westmetall" in (daily / "2026-05-01.json").read_text()
+        assert "2026-05-01" not in download.existing_dates(tmp_path)
     parse.run("latest", tmp_path, tmp_path)
     assert "westmetall" not in (daily / "2026-05-01.json").read_text()

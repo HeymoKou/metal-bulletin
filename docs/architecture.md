@@ -25,7 +25,7 @@ flowchart LR
     subgraph Storage["data/ (committed)"]
         RAW[raw/{year}.parquet<br/>daily JSON archive]
         SER[series/{metal}/{year}.parquet<br/>+ latest.parquet]
-        SB[minor/antimony.parquet]
+        SB[series/antimony/latest.parquet]
         EX[exchange.parquet]
         NWS[news/{year}.parquet]
         EVT[events/{year}.parquet]
@@ -45,8 +45,8 @@ flowchart LR
 
     RSS --> NEW
     GEM --> NEW
-    WM --> NEW
-    NEW --> NWS & EVT & MAN
+    SER --> EVT
+    NEW --> NWS & MAN
 
     Storage --> PG
     PG --> SITE
@@ -82,6 +82,7 @@ sequenceDiagram
         LB->>BD: synthetic daily ({_source:westmetall})
         EX->>EX: BOK ECOS USD/EUR/CNY
         BD->>BD: build series + minor + manifest
+        BD->>BD: series inventory → events, refresh manifest
         BD->>GH: data/ commit
     end
 ```
@@ -95,19 +96,17 @@ sequenceDiagram
     participant PA as parser.news.run
     participant SU as summarizer.run
     participant BD as builder.news_build
-    participant EV as builder.events_build
     participant MN as builder.news_manifest
 
     CR->>SC: fetch RSS (snmnews 철강금속신문)
     SC->>PA: data/news_pending.json (raw)
     PA->>PA: dedupe (rapidfuzz) + classify_metals<br/>한국어 동음이의 차단 → 무관 drop
     PA->>SU: filtered raw
-    SU->>SU: GeminiProvider (client reuse + transient retry)<br/>JSON schema enforced
+    SU->>SU: Skip summarized URLs, retry missing summaries with Groq
     Note over SU: 5+ items 100% null → SystemExit(2)
     SU->>BD: data/news_enriched.json
     BD->>BD: write data/news/{year}.parquet (zstd)
-    EV->>EV: westmetall stocks → events/{year}.parquet
-    MN->>MN: manifest.news_last_updated + counts
+    MN->>MN: manifest.news.last_updated + counts
 ```
 
 ## 프론트엔드
@@ -130,7 +129,7 @@ flowchart TB
     APP -->|fetch| MAN[manifest.json]
     APP -->|fetch| LATEST[series/*/latest.parquet ×6]
     APP -->|lazy| YEAR[series/{metal}/{year}.parquet]
-    APP -->|lazy| MIN[minor/antimony.parquet]
+    APP -->|lazy| MIN[series/antimony/latest.parquet]
     NEWS -->|fetch| NWS[news/{year}.parquet]
     NEWS -->|fetch| EVT[events/{year}.parquet]
 
@@ -149,7 +148,7 @@ flowchart LR
         PDF[PDF/HTML] --> JSON[daily/*.json] --> PQ[series + raw + exchange<br/>parquet]
     end
     subgraph News
-        HD[headlines] --> CLS[classify+dedupe] --> LLM[Gemini batch] --> NPQ[news + events parquet]
+        HD[headlines] --> CLS[classify+dedupe] --> LLM[Gemini batch] --> NPQ[news parquet]
     end
     PQ --> M[manifest.json]
     NPQ --> M
@@ -163,8 +162,8 @@ flowchart LR
 | 모듈 | 역할 | 핵심 함수 |
 |---|---|---|
 | `scraper/download.py` | NH PDF 다운로드 + dedupe | `existing_dates()`, `download_pdfs()` |
-| `scraper/lme/prices.py` | westmetall settlement HTML | `fetch_settlement()` |
-| `scraper/lme/stocks.py` | LME stocks 일일 스냅샷 | `fetch_stocks()` |
+| `scraper/lme/prices.py` | westmetall settlement HTML | `fetch_metal_history()` |
+| `scraper/lme/stocks.py` | 거래일별 재고 변화량 | `fetch_lme_stocks()` |
 | `scraper/news/rss.py` | snmnews RSS scraper (pps.py = deferred, CI 미사용) | `NewsSource.fetch()` |
 | `scraper/komis.py` | KOMIS BaseMetals LME cross-validation fetch | `fetch()`, `KomisQuote` |
 | `builder/komis_validate.py` | KOMIS vs NH PDF 비교 → komis/validation.parquet | `build_records()`, `run()` |
@@ -183,7 +182,7 @@ flowchart LR
 ## 데이터 스키마 (요약)
 
 ### `data/series/{metal}/{year}.parquet`
-flat columns. 핵심: `date, lme_cash_close, lme_3m_close, lme_3m_open, lme_3m_high, lme_3m_low, lme_3m_bid, lme_3m_ask, lme_3m_oi, settlement_cash, settlement_3m, inventory_total, inventory_in, inventory_out, inventory_cw, shfe_close, shfe_premium, krw_close, krw_source, _source` (last for westmetall fallback marker).
+`builder.build.METAL_SCHEMA`가 전체 컬럼을 정의합니다. 종가에는 `lme_3m_close`, 정산가에는 `sett_cash`와 `sett_3m`, 재고에는 `inv_current`와 `inv_change`를 사용합니다. 3개월물 종가가 없으면 화면에서 3개월물 정산가임을 표시합니다.
 
 ### `data/news/{year}.parquet`
 `date, source, url, url_hash, title, summary_ko, metals[], sentiment{-1,0,1}, event_type{supply,demand,policy,macro,other}, confidence, lang`.
@@ -192,7 +191,7 @@ flat columns. 핵심: `date, lme_cash_close, lme_3m_close, lme_3m_open, lme_3m_h
 `date (date32), type{lme_stock,lme_announce,macro}, metal, magnitude, title, url, source`.
 
 ### `data/manifest.json`
-single SoT: `metals{}, minor_metals{}, years[], latest_window, last_updated, news_last_updated, schema`.
+single SoT: `metals{}, minor_metals{}, years[], latest_window, last_updated, news.last_updated, schema`.
 
 ## 보안 핀
 

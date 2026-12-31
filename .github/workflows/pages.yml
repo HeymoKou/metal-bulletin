@@ -6,7 +6,16 @@ on:
     paths:
       - 'site/**'
       - 'data/**'
-      - '.github/workflows/pages.yml'
+      - '.github/workflows/**'
+      - 'builder/**'
+      - 'parser/**'
+      - 'scraper/**'
+      - 'summarizer/**'
+      - 'exchange/**'
+      - 'tests/**'
+      - 'package*.json'
+      - 'pyproject.toml'
+      - 'uv.lock'
   workflow_run:
     workflows: ["Collect Daily Metal Data", "news"]
     types: [completed]
@@ -32,13 +41,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5 (Node 24)
+        with:
+          ref: main
+
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      - name: Verify data and dashboard before deployment
+        run: |
+          uv sync --frozen
+          uv run --frozen ruff check .
+          uv run --frozen pytest -q
+          npm ci --ignore-scripts
+          npm test
+          npm run smoke
 
       - name: Build site bundle
         run: |
           mkdir -p _site
-          cp -r site/* _site/
+          cp site/*.html site/*.js site/*.css site/*.png site/*.svg _site/
           mkdir -p _site/data
-          cp -r data/* _site/data/
+          cp -R data/* _site/data/
 
       - name: Patch DATA_BASE for Pages root
         run: |

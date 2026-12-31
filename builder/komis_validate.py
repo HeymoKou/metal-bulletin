@@ -30,27 +30,12 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from scraper.komis import KomisQuote, fetch
+from scraper.komis import METALS, KomisQuote, fetch
 
 logger = logging.getLogger(__name__)
 
 # Tolerance: prices are quoted to 2 decimals, so any abs diff > 0.5 = real divergence.
 DIFF_THRESHOLD = 0.5
-
-
-def _read_existing(path: Path) -> dict[tuple[str, str], None]:
-    """Return set of (date, metal) already recorded — used to de-dupe."""
-    if not path.exists():
-        return {}
-    try:
-        t = pq.read_table(path)
-        keys = {}
-        for row in t.to_pylist():
-            keys[(row["date"], row["metal"])] = None
-        return keys
-    except Exception as e:
-        logger.warning("komis validation read failed err=%s", e)
-        return {}
 
 
 def _load_ours(data_dir: Path, metal: str, date: str) -> tuple[float | None, float | None]:
@@ -96,10 +81,7 @@ def build_records(
 def _write_parquet(rows: list[dict], path: Path) -> None:
     existing: list[dict] = []
     if path.exists():
-        try:
-            existing = pq.read_table(path).to_pylist()
-        except Exception as e:
-            logger.warning("komis validation existing read failed err=%s", e)
+        existing = pq.read_table(path).to_pylist()
 
     # De-dupe by (date, metal) — keep newest record (i.e. the incoming one)
     seen: set[tuple[str, str]] = set((r["date"], r["metal"]) for r in rows)
@@ -134,13 +116,20 @@ def _summarize_for_manifest(rows: list[dict], now: datetime) -> dict:
         if (r["diff_cash"] is not None and abs(r["diff_cash"]) > DIFF_THRESHOLD)
         or (r["diff_3m"] is not None and abs(r["diff_3m"]) > DIFF_THRESHOLD)
     ]
+    status = "ok"
+    if mismatches:
+        status = "mismatch"
+    elif not diffs_cash and not diffs_3m:
+        status = "no_data"
+    elif len(diffs_cash) + len(diffs_3m) < 2 * len(rows):
+        status = "partial"
     return {
         "last_checked": now.isoformat(),
         "last_date": latest_date,
         "max_abs_diff_cash": round(max(diffs_cash), 4) if diffs_cash else None,
         "max_abs_diff_3m": round(max(diffs_3m), 4) if diffs_3m else None,
         "mismatches": mismatches,
-        "status": "ok" if not mismatches else "mismatch",
+        "status": status,
     }
 
 
@@ -149,12 +138,13 @@ def run(data_dir: Path = Path("data")) -> None:
     quotes = fetch()
     if not quotes:
         logger.warning("komis returned no quotes; skipping validation")
-        return
-
-    rows = build_records(quotes, data_dir, now)
-    _write_parquet(rows, data_dir / "komis" / "validation.parquet")
+    rows = build_records(quotes or [], data_dir, now)
+    if rows:
+        _write_parquet(rows, data_dir / "komis" / "validation.parquet")
 
     summary = _summarize_for_manifest(rows, now)
+    if summary["status"] == "ok" and {r["metal"] for r in rows} != set(METALS):
+        summary["status"] = "partial"
     manifest_path = data_dir / "manifest.json"
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())

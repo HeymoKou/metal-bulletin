@@ -19,6 +19,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from builder.build import write_parquet
 from scraper.sb import REGIONS, SbPrice, fetch
 
 logger = logging.getLogger(__name__)
@@ -58,12 +59,8 @@ def load_existing(metal_dir: Path) -> dict[str, dict]:
     for f in sorted(metal_dir.glob("*.parquet")):
         if f.stem == "latest":
             continue
-        try:
-            table = pq.read_table(f)
-            for row in table.to_pylist():
-                out[row["date"]] = row
-        except Exception as e:
-            logger.warning("failed to read %s: %s", f, e)
+        for row in pq.read_table(f).to_pylist():
+            out[row["date"]] = row
     return out
 
 
@@ -89,15 +86,6 @@ def rows_to_table(rows: list[dict]) -> pa.Table:
     cols = {f.name: [r.get(f.name) for r in rows] for f in SCHEMA}
     arrays = [pa.array(cols[f.name], type=f.type) for f in SCHEMA]
     return pa.Table.from_arrays(arrays, schema=SCHEMA)
-
-
-def write_parquet(table: pa.Table, path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(
-        table, path,
-        compression="zstd", compression_level=9,
-        use_dictionary=True, write_statistics=True,
-    )
 
 
 def write_series(rows_by_date: dict[str, dict], metal_dir: Path) -> list[int]:

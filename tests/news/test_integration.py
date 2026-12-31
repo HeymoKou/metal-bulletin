@@ -59,3 +59,27 @@ def test_full_pipeline_with_mocks(tmp_path, monkeypatch):
     assert table.num_rows == 3
     summaries = table.column("summary_ko").to_pylist()
     assert all(s == "요약" for s in summaries)
+
+
+def test_skip_summarized_and_require_keys_for_pending(tmp_path, monkeypatch):
+    import pytest
+
+    from builder.news_build import build_news_parquet
+    from summarizer.run import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    item = EnrichedNewsItem(source="s", url="a", title="a", lang="en",
+                            fetched_at=datetime(2024, 1, 1, tzinfo=timezone.utc), summary_ko="ok")
+    build_news_parquet([item], Path("data/news"))
+    pending = Path("data/news_pending.json")
+    pending.write_text(json.dumps([item.model_dump(mode="json")]))
+    main()
+    assert Path("data/news_enriched.json").read_text() == "[]"
+    item.url = "b"
+    item.summary_ko = None
+    build_news_parquet([item], Path("data/news"))
+    pending.write_text(json.dumps([item.model_dump(mode="json")]))
+    with pytest.raises(SystemExit):
+        main()

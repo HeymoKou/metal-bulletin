@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test",
     "smoke": "node site/smoke.mjs"
   },
   "devDependencies": {

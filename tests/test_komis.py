@@ -58,3 +58,19 @@ def test_diff_threshold_under_excluded():
     s = komis_validate._summarize_for_manifest(rows, datetime.now(timezone.utc))
     assert s["status"] == "ok"
     assert s["mismatches"] == []
+
+
+def test_missing_comparisons_and_corrupt_history(tmp_path):
+    import pyarrow as pa
+    import pytest
+
+    row = {"date": "2026-05-08", "metal": "lead", "diff_cash": None, "diff_3m": None}
+    now = datetime.now(timezone.utc)
+    assert komis_validate._summarize_for_manifest([row], now)["status"] == "no_data"
+    row["diff_cash"] = 0
+    assert komis_validate._summarize_for_manifest([row], now)["status"] == "partial"
+    path = tmp_path / "validation.parquet"
+    path.write_bytes(b"broken")
+    with pytest.raises(pa.ArrowInvalid):
+        komis_validate._write_parquet([row], path)
+    assert path.read_bytes() == b"broken"

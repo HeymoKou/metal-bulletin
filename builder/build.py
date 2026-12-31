@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -226,7 +227,7 @@ def write_metal_series(metal: str, rows: list[dict], series_root: Path) -> list[
     by_year = split_by_year(rows_sorted)
     years = sorted(by_year.keys(), reverse=True)
     for y in years:
-        yrows = sorted(by_year[y], key=lambda r: r["date"], reverse=True)
+        yrows = by_year[y]
         write_parquet(rows_to_table(yrows, METAL_SCHEMA), metal_dir / f"{y}.parquet")
     return years
 
@@ -279,29 +280,9 @@ def write_raw_archives(dailies: list[dict], raw_root: Path) -> list[int]:
 
 def _augment_manifest_with_news(manifest: dict, data_dir: Path) -> dict:
     """Add news/events sections if files exist. Silent skip otherwise."""
-    news_dir = data_dir / "news"
-    if news_dir.exists():
-        years = sorted(int(p.stem) for p in news_dir.glob("*.parquet") if p.stem.isdigit())
-        if years:
-            try:
-                latest_file = news_dir / f"{years[-1]}.parquet"
-                table = pq.read_table(latest_file, columns=["fetched_at"])
-                last_updated = table.column("fetched_at").to_pylist()[-1] if table.num_rows else None
-                total = sum(pq.read_metadata(news_dir / f"{y}.parquet").num_rows for y in years)
-                manifest["news"] = {
-                    "available_years": years,
-                    "last_updated": last_updated.isoformat() if last_updated else None,
-                    "total_records": total,
-                }
-            except Exception as e:
-                print(f"manifest news augment failed: {e}")
+    from builder.news_manifest import augment_news
 
-    events_dir = data_dir / "events"
-    if events_dir.exists():
-        years = sorted(int(p.stem) for p in events_dir.glob("*.parquet") if p.stem.isdigit())
-        if years:
-            manifest["events"] = {"available_years": years}
-
+    augment_news(manifest, data_dir)
     return manifest
 
 
@@ -488,31 +469,54 @@ def cleanup_legacy(data_dir: Path):
 # ---------- Entry point ----------
 
 def load_dailies(data_dir: Path) -> list[dict]:
-    """Load daily entries. Prefers data/daily/*.json; falls back to data/raw/*.parquet archives."""
-    daily_dir = data_dir / "daily"
-    raw_dir = data_dir / "raw"
-    dailies: list[dict] = []
-
-    if daily_dir.exists():
-        for f in sorted(daily_dir.glob("*.json")):
+    """Overlay local corrections on the complete archive before rebuilding."""
+    records = {}
+    for path in sorted((data_dir / "raw").glob("*.parquet")):
+        for row in pq.read_table(path, columns=["date", "json"]).to_pylist():
             try:
-                dailies.append(json.loads(f.read_text()))
-            except Exception as e:
-                print(f"skip {f.name}: {e}")
+                day = row["date"]
+                daily = json.loads(row["json"])
+                if (date.fromisoformat(day).isoformat() != day or day[:4] != path.stem
+                        or daily["date"] != day or not daily["metals"] or not isinstance(daily["metals"], dict)
+                        or day in records):
+                    raise ValueError("invalid or duplicate daily record")
+            except (KeyError, ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid archive {path}: {row['date']}") from exc
+            records[day] = daily
 
-    if not dailies and raw_dir.exists():
-        # Restore from raw archives
-        for f in sorted(raw_dir.glob("*.parquet")):
-            table = pq.read_table(f)
-            for row in table.to_pylist():
-                try:
-                    dailies.append(json.loads(row["json"]))
-                except Exception:
-                    pass
-        if dailies:
-            print(f"restored {len(dailies)} daily entries from raw/")
+    for path in sorted((data_dir / "daily").glob("*.json")):
+        try:
+            daily = json.loads(path.read_text())
+            day = daily["date"]
+            if (day != path.stem or date.fromisoformat(day).isoformat() != day
+                    or not isinstance(daily["metals"], dict) or not daily["metals"]):
+                raise ValueError("invalid daily date or metals")
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            print(f"skip {path.name}: {exc}")
+            continue
+        previous = records.get(day, {})
+        if daily.get("_source") == "westmetall" and previous and previous.get("_source") != "westmetall":
+            continue
+        if previous == daily:
+            continue
+        if not previous or len(previous["metals"]) == len(METALS):
+            from parser.parse import complete_prices
 
-    return dailies
+            if not complete_prices(daily, settlement_only=daily.get("_source") == "westmetall"):
+                print(f"skip {path.name}: incomplete prices or inventory")
+                continue
+        if not previous.get("metals", {}).keys() <= daily["metals"].keys():
+            continue
+        records[day] = daily
+
+    manifest_path = data_dir / "manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+        if len(records) < manifest.get("total_days", 0) or not set(manifest.get("years", [])) <= {
+            int(day[:4]) for day in records
+        }:
+            raise ValueError("Daily history is incomplete relative to manifest.json")
+    return [records[day] for day in sorted(records)]
 
 
 def run(data_dir: Path):
@@ -548,12 +552,16 @@ def run(data_dir: Path):
     # Build per-metal series + collect resolved rates for exchange parquet
     years_per_metal: dict[str, list[int]] = {}
     resolved_rates: dict[str, float] = dict(rates_map)  # start with BOK
+    rates = {}
+    for daily in dailies:
+        rate, source = resolve_rate(daily, rates_map)
+        rates[daily["date"]] = rate, source
+        if rate:
+            resolved_rates.setdefault(daily["date"], rate)
     for metal in METALS:
         rows = []
         for daily in dailies:
-            rate, source = resolve_rate(daily, rates_map)
-            if rate and daily["date"] not in resolved_rates:
-                resolved_rates[daily["date"]] = rate
+            rate, source = rates[daily["date"]]
             r = flatten_metal_row(daily, metal, rate, source)
             if r:
                 rows.append(r)

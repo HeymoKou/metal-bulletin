@@ -35,11 +35,23 @@ class SummarizerClient:
         return out
 
     def _summarize_chunk(self, chunk: list[RawNewsItem]) -> list[EnrichedNewsItem]:
+        resolved = {}
+        pending = chunk
         for provider in self.providers:
             try:
-                return provider.summarize_batch(chunk)
+                results = provider.summarize_batch(pending)
             except Exception as e:
                 logger.warning("provider %s failed: %s", provider.name, e)
                 continue
-        logger.error("all providers failed, returning raw")
-        return [EnrichedNewsItem(**item.model_dump(exclude={"url_hash"})) for item in chunk]
+            for result in results:
+                if (result.summary_ko or "").strip():
+                    resolved.setdefault(result.url_hash, result)
+            pending = [item for item in pending if item.url_hash not in resolved]
+            if not pending:
+                break
+        if pending:
+            logger.error("providers left %d items without summaries", len(pending))
+        return [
+            resolved.get(item.url_hash) or EnrichedNewsItem.model_validate(item.model_dump())
+            for item in chunk
+        ]

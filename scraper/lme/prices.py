@@ -77,19 +77,6 @@ def fetch_metal_history(metal: str) -> list[LMEDailyPrice]:
         return []
 
 
-def fetch_date(d: date, metals: list[str] | None = None) -> dict[str, LMEDailyPrice]:
-    """Return per-metal price for a single date. Missing metals omitted."""
-    metals = metals or list(METAL_TO_SYMBOL.keys())
-    out: dict[str, LMEDailyPrice] = {}
-    for metal in metals:
-        history = fetch_metal_history(metal)
-        for p in history:
-            if p.date == d:
-                out[metal] = p
-                break
-    return out
-
-
 def _parse(html: str, metal: str) -> list[LMEDailyPrice]:
     rows: list[LMEDailyPrice] = []
     for day, month, year, cash, three_m, stock in ROW_RE.findall(html):

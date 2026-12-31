@@ -121,3 +121,14 @@ def test_write_series_creates_year_files(tmp_path: Path):
         assert "date" in t.column_names
         assert "fob_china" in t.column_names
         assert "_source" in t.column_names
+
+
+def test_unreadable_year_must_not_be_replaced(tmp_path):
+    import pyarrow as pa
+    import pytest
+
+    archive = tmp_path / "2026.parquet"
+    archive.write_bytes(b"incomplete")
+    with pytest.raises(pa.ArrowInvalid):
+        load_existing(tmp_path)
+    assert archive.read_bytes() == b"incomplete"

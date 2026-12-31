@@ -617,3 +617,14 @@ body {
 .monthly-6m__row > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .monthly-6m__row .lbl { font-size: 9px; }
 .monthly-6m__3m { color: var(--text-mute); font-size: 10px; }
+
+.news-more {
+  display: block;
+  margin: 12px auto;
+  padding: 10px 24px;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}

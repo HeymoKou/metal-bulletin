@@ -156,3 +156,20 @@ def test_batches_split_on_size():
     out = client.summarize(items)
     assert len(out) == 7
     assert p1.summarize_batch.call_count == 3
+
+
+def test_partial_retry_skips_successes():
+    from summarizer.client import SummarizerClient
+
+    items = [_raw(url=str(i)) for i in range(3)]
+    first, second = MagicMock(), MagicMock()
+    first.summarize_batch.return_value = [
+        EnrichedNewsItem(**item.model_dump(), summary_ko=summary)
+        for item, summary in zip(items[:2], ["ok", "  "], strict=True)
+    ]
+    second.summarize_batch.side_effect = lambda batch: [
+        EnrichedNewsItem(**item.model_dump(), summary_ko="retry") for item in batch
+    ]
+    results = SummarizerClient([first, second]).summarize(items)
+    second.summarize_batch.assert_called_once_with(items[1:])
+    assert [item.summary_ko for item in results] == ["ok", "retry", "retry"]

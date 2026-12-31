@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 EventType = Literal["supply", "demand", "policy", "macro", "other"]
 Sentiment = Literal[-1, 0, 1]
@@ -22,6 +22,15 @@ class RawNewsItem(BaseModel):
     fetched_at: datetime
     lang: str
     published_at: datetime | None = None
+
+    @field_validator("published_at", "fetched_at")
+    @classmethod
+    def normalize_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
     @computed_field
     @property

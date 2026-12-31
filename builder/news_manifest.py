@@ -12,9 +12,9 @@ import json
 import logging
 from pathlib import Path
 
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -26,24 +26,30 @@ def update_manifest(data_dir: Path = Path("data")) -> None:
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
+    augment_news(manifest, data_dir)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def augment_news(manifest: dict, data_dir: Path) -> None:
     news_dir = data_dir / "news"
     if news_dir.exists():
         years = sorted(int(p.stem) for p in news_dir.glob("*.parquet") if p.stem.isdigit())
         if years:
-            try:
-                latest_file = news_dir / f"{years[-1]}.parquet"
-                table = pq.read_table(latest_file, columns=["fetched_at"])
-                # max(), not last row — dedupe sort 이후 마지막 row가 oldest일 수 있음.
-                last_updated = max(table.column("fetched_at").to_pylist()) if table.num_rows else None
-                total = sum(pq.read_metadata(news_dir / f"{y}.parquet").num_rows for y in years)
-                manifest["news"] = {
-                    "available_years": years,
-                    "last_updated": last_updated.isoformat() if last_updated else None,
-                    "total_records": total,
-                }
-                logger.info("manifest.news updated: %d records, years=%s", total, years)
-            except Exception as e:
-                logger.warning("manifest news augment failed: %s", e)
+            total = 0
+            latest = None
+            for year in years:
+                table = pq.read_table(news_dir / f"{year}.parquet", columns=["fetched_at"])
+                total += table.num_rows
+                column = table["fetched_at"]
+                if column.null_count < table.num_rows:
+                    stamp = pc.max(column).as_py()
+                    latest = max(latest, stamp) if latest else stamp
+            manifest["news"] = {
+                "available_years": years,
+                "last_updated": latest.isoformat() if latest else None,
+                "total_records": total,
+            }
+            logger.info("manifest.news updated: %d records, years=%s", total, years)
 
     events_dir = data_dir / "events"
     if events_dir.exists():
@@ -51,10 +57,9 @@ def update_manifest(data_dir: Path = Path("data")) -> None:
         if years:
             manifest["events"] = {"available_years": years}
 
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO)
     update_manifest()
 
 

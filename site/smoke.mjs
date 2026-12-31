@@ -9,21 +9,23 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 
+const manifest = JSON.parse(await readFile(resolve(ROOT, 'data/manifest.json'), 'utf8'));
 const cases = [
   'data/series/copper/latest.parquet',
   'data/series/copper/2025.parquet',
   'data/series/tin/latest.parquet',
   'data/series/antimony/latest.parquet',
   'data/exchange.parquet',
-  'data/raw/2026.parquet',
-  'data/news/2026.parquet',
+  `data/raw/${manifest.years.at(-1)}.parquet`,
+  `data/news/${manifest.news.available_years.at(-1)}.parquet`,
+  `data/events/${manifest.events.available_years.at(-1)}.parquet`,
 ];
 
 let passed = 0, failed = 0;
 for (const rel of cases) {
   try {
     const buf = await readFile(resolve(ROOT, rel));
-    const rows = await parquetReadObjects({ file: buf.buffer, compressors });
+    const rows = await parquetReadObjects({ file: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), compressors });
     if (!Array.isArray(rows) || rows.length === 0) throw new Error('empty rows');
     const first = rows[0];
     if (first.date == null) throw new Error(`first row missing 'date': ${JSON.stringify(first).slice(0, 100)}`);
@@ -38,7 +40,7 @@ for (const rel of cases) {
 // Verify metal series shape
 try {
   const buf = await readFile(resolve(ROOT, 'data/series/copper/latest.parquet'));
-  const rows = await parquetReadObjects({ file: buf.buffer, compressors });
+  const rows = await parquetReadObjects({ file: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), compressors });
   const r = rows[0];
   const required = ['date', 'lme_3m_close', 'lme_3m_change', 'inv_current', 'shfe_premium_usd', 'krw_rate'];
   const missing = required.filter(k => !(k in r));

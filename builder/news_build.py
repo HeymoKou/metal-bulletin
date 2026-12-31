@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -35,7 +36,7 @@ NEWS_SCHEMA = pa.schema([
 def _to_table(items: list[EnrichedNewsItem]) -> pa.Table:
     rows = {f.name: [] for f in NEWS_SCHEMA}
     for it in items:
-        rows["date"].append(it.fetched_at.date())
+        rows["date"].append((it.published_at or it.fetched_at).astimezone(ZoneInfo("Asia/Seoul")).date())
         rows["fetched_at"].append(it.fetched_at)
         rows["source"].append(it.source)
         rows["url"].append(it.url)
@@ -51,40 +52,55 @@ def _to_table(items: list[EnrichedNewsItem]) -> pa.Table:
     return pa.Table.from_pydict(rows, schema=NEWS_SCHEMA)
 
 
-def build_news_parquet(items: list[EnrichedNewsItem], out_dir: Path, year: int) -> None:
-    """Append items to {out_dir}/{year}.parquet, dedupe by url_hash."""
+def annual_files(out_dir: Path) -> list[Path]:
+    return sorted(out_dir.glob("[0-9][0-9][0-9][0-9].parquet"))
+
+
+def summarized_hashes(out_dir: Path) -> set[str]:
+    return {
+        row["url_hash"]
+        for path in annual_files(out_dir)
+        for row in pq.read_table(path, columns=["url_hash", "summary_ko"]).to_pylist()
+        if (row["summary_ko"] or "").strip()
+    }
+
+
+def build_news_parquet(items: list[EnrichedNewsItem], out_dir: Path, year: int | None = None) -> None:
+    """Keep the first observation and repair missing enrichment in its original partition."""
     if not items:
-        logger.info("news_build: empty input, no-op")
         return
-
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / f"{year}.parquet"
-    new_table = _to_table(items)
+    incoming = _to_table(items).to_pylist()
+    wanted = {row["url_hash"] for row in incoming}
+    partitions = {}
+    records = {}
+    destinations = {year or row["date"].year for row in incoming}
 
-    if out_file.exists():
-        existing = pq.read_table(out_file)
-        # Normalize schema (pandas roundtrip elsewhere can upgrade string → large_string).
-        try:
-            existing = existing.cast(NEWS_SCHEMA)
-        except (pa.ArrowInvalid, pa.ArrowTypeError) as e:
-            logger.warning("existing schema cast failed err=%s; via pandas fallback", e)
-            existing = pa.Table.from_pandas(
-                existing.to_pandas(), schema=NEWS_SCHEMA, preserve_index=False
-            )
-        combined = pa.concat_tables([existing, new_table], promote_options="default")
-        df = combined.to_pandas()
-        # Repair stale null-enriched rows: prefer rows with summary_ko over null ones.
-        # Sort: non-null summary first, then keep first per url_hash.
-        df["_has_summary"] = df["summary_ko"].notna().astype(int)
-        df = df.sort_values(["_has_summary", "fetched_at"], ascending=[False, False])
-        df = df.drop_duplicates(subset=["url_hash"], keep="first")
-        df = df.drop(columns=["_has_summary"])
-        combined = pa.Table.from_pandas(df, schema=NEWS_SCHEMA, preserve_index=False)
-    else:
-        combined = new_table
+    for path in annual_files(out_dir):
+        keys = pq.read_table(path, columns=["url_hash"])["url_hash"].to_pylist()
+        if int(path.stem) not in destinations and wanted.isdisjoint(keys):
+            continue
+        partition = int(path.stem)
+        partitions[partition] = []
+        for row in pq.read_table(path).cast(NEWS_SCHEMA).to_pylist():
+            if row["url_hash"] in wanted:
+                incoming.append(row)
+            else:
+                partitions[partition].append(row)
 
-    pq.write_table(combined, out_file, compression="zstd")
-    logger.info("news_build: wrote %d rows to %s", combined.num_rows, out_file)
+    for row in sorted(incoming, key=lambda r: r["fetched_at"]):
+        key = row["url_hash"]
+        first = records.setdefault(key, row)
+        if not (first["summary_ko"] or "").strip() and (row["summary_ko"] or "").strip():
+            for field in ("summary_ko", "title_ko", "metals", "sentiment", "event_type", "confidence"):
+                first[field] = row[field]
+
+    for row in records.values():
+        partition = year or row["date"].year
+        partitions.setdefault(partition, []).append(row)
+    for partition in sorted(partitions):
+        table = pa.Table.from_pylist(partitions[partition], schema=NEWS_SCHEMA)
+        pq.write_table(table, out_dir / f"{partition}.parquet", compression="zstd")
 
 
 def main() -> None:
@@ -98,12 +114,7 @@ def main() -> None:
     if not items:
         return
 
-    # Group items by their fetched_at year — supports backfill across year boundaries.
-    by_year: dict[int, list[EnrichedNewsItem]] = {}
-    for it in items:
-        by_year.setdefault(it.fetched_at.year, []).append(it)
-    for year, year_items in by_year.items():
-        build_news_parquet(year_items, Path("data/news"), year)
+    build_news_parquet(items, Path("data/news"))
 
 
 if __name__ == "__main__":

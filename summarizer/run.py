@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 
+from builder.news_build import summarized_hashes
 from parser.news.models import RawNewsItem
 from summarizer.client import SummarizerClient
 from summarizer.providers.gemini import GeminiProvider
@@ -23,7 +24,11 @@ def main() -> None:
 
     raw = json.loads(pending.read_text(encoding="utf-8"))
     items = [RawNewsItem.model_validate(r) for r in raw]
+    out = Path("data/news_enriched.json")
+    done = summarized_hashes(Path("data/news"))
+    items = [item for item in items if item.url_hash not in done]
     if not items:
+        out.write_text("[]", encoding="utf-8")
         logger.info("no items to summarize")
         return
 
@@ -34,7 +39,7 @@ def main() -> None:
         providers.append(GroqProvider())
     if not providers:
         logger.error("no LLM provider configured (need GEMINI_API_KEY or GROQ_API_KEY)")
-        return
+        raise SystemExit(2)
 
     client = SummarizerClient(providers=providers, batch_size=10)
     enriched = client.summarize(items)
@@ -49,7 +54,6 @@ def main() -> None:
         )
         raise SystemExit(2)
 
-    out = Path("data/news_enriched.json")
     out.write_text(
         json.dumps([e.model_dump(mode="json") for e in enriched], ensure_ascii=False),
         encoding="utf-8",

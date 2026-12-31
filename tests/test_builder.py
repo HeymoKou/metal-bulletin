@@ -122,3 +122,39 @@ def test_build_manifest():
     assert m["metals"]["copper"]["symbol"] == "Cu"
     assert m["metals"]["copper"]["years"] == [2026]
     assert m["latest_window"] == 90
+
+
+def test_partial_cache_and_invalid_archive(tmp_path):
+    import json
+
+    import pytest
+
+    from builder.build import load_dailies, write_raw_archives
+
+    raw = tmp_path / "raw"
+    write_raw_archives([DAILY_SAMPLE, dict(DAILY_SAMPLE, date="2026-04-30")], raw)
+    daily = tmp_path / "daily"
+    daily.mkdir()
+    path = daily / "2026-05-01.json"
+    path.write_text(json.dumps(dict(DAILY_SAMPLE, metals={})))
+    assert load_dailies(tmp_path) == [dict(DAILY_SAMPLE, date="2026-04-30"), DAILY_SAMPLE]
+    path.write_text(json.dumps(dict(DAILY_SAMPLE, revision=1)))
+    assert load_dailies(tmp_path)[1]["revision"] == 1
+    write_raw_archives([dict(DAILY_SAMPLE, date="2026-02-30")], raw)
+    with pytest.raises(ValueError, match="Invalid archive"):
+        load_dailies(tmp_path)
+
+
+def test_news_max_timestamp_across_years(tmp_path):
+    from datetime import datetime
+
+    import pyarrow as pa
+
+    from builder.build import _augment_manifest_with_news
+
+    news = tmp_path / "news"
+    news.mkdir()
+    latest = datetime(2026, 5, 1)
+    pq.write_table(pa.table({"fetched_at": [latest, datetime(2025, 1, 1)]}), news / "2025.parquet")
+    pq.write_table(pa.table({"fetched_at": [None]}), news / "2026.parquet")
+    assert _augment_manifest_with_news({}, tmp_path)["news"]["last_updated"] == latest.isoformat()

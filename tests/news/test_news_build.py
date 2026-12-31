@@ -82,3 +82,18 @@ def test_dedupe_prefers_enriched_over_null(tmp_path: Path):
     assert table.num_rows == 1
     summaries = table.column("summary_ko").to_pylist()
     assert summaries[0] == "제대로 된 요약"
+
+
+def test_kst_publication_and_cross_year_repair(tmp_path):
+    item = _enriched(summary=None)
+    item.published_at = datetime(2025, 12, 30, 16, tzinfo=timezone.utc)
+    item.fetched_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    build_news_parquet([item], tmp_path)
+    retry = _enriched()
+    retry.fetched_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    build_news_parquet([retry], tmp_path)
+    assert not (tmp_path / "2026.parquet").exists()
+    row, = pq.read_table(tmp_path / "2025.parquet").to_pylist()
+    assert str(row["date"]) == "2025-12-31"
+    assert row["fetched_at"] == item.fetched_at
+    assert row["summary_ko"] == "ok"

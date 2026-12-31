@@ -83,20 +83,37 @@ let CACHE_BUST = '';
 
 async function loadParquet(url) {
   const u = CACHE_BUST ? `${url}${url.includes('?') ? '&' : '?'}v=${CACHE_BUST}` : url;
-  const resp = await fetch(u);
+  const resp = await fetch(u, { cache: 'no-cache' });
   if (!resp.ok) throw new Error(`fetch ${u}: ${resp.status}`);
   const buf = await resp.arrayBuffer();
   return await parquetReadObjects({ file: buf, compressors });
 }
 
 // --- Series helpers (work on nested entries) ---
-function priceSeries(data, key = 'close', count = 30) {
-  return data.slice(0, count).reverse().map(d => {
-    const lme = d.lme || {};
-    const ref = lme['3m'] || lme.cash || {};
-    return { date: d.date, v: ref[key] != null ? ref[key] : null };
+function quote(row) {
+  const tm = row?.lme?.['3m'] || {};
+  if (tm.close != null) return tm;
+  return { close: row?.settlement?.['3m'], settlement: true };
+}
+
+function priceSeries(data, count = 30) {
+  return data.slice(0, count).reverse().map(row => {
+    const price = quote(row);
+    return { date: row.date, v: price.close, settlement: price.settlement };
   }).filter(p => p.v != null);
 }
+
+function pointLabel(point) {
+  return point.date + (point.settlement ? ' 정산' : '');
+}
+
+function settlementDots(series, pts) {
+  const path = series.map((point, i) => point.settlement
+    ? `M${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)}h0.01`
+    : '').join('');
+  return path ? `<path d="${path}" stroke="#e9a339" stroke-width="4" stroke-linecap="round"/>` : '';
+}
+
 function invSeries(data) {
   return data.slice(0, 30).reverse().map(d => ({
     date: d.date, v: (d.inventory && d.inventory.current != null) ? d.inventory.current : null
@@ -127,6 +144,7 @@ function sparkline(series, opts = {}) {
     <path d="${dArea}" fill="url(#${id})"/>
     <path d="${dLine}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${pts[pts.length-1][0]}" cy="${pts[pts.length-1][1]}" r="1.6" fill="${stroke}"/>
+    ${settlementDots(series, pts)}
   </svg>`;
 }
 
@@ -158,10 +176,10 @@ function doCopy(el) {
 // --- Hero (price-first) ---
 function renderHero(metal, latest, series) {
   const lme = latest.lme || {};
-  const cash = lme.cash || {};
   const tm = lme['3m'] || {};
-  const mainPrice = tm.close ?? cash.close;
-  const mainChange = tm.change ?? cash.change;
+  const price = quote(latest);
+  const mainPrice = price.close;
+  const mainChange = price.change;
   const dir = dirClass(mainChange);
   const pctVal = (mainChange != null && tm.prev_close) ? (mainChange / tm.prev_close * 100) : null;
   const sym = METALS[metal].symbol;
@@ -174,7 +192,7 @@ function renderHero(metal, latest, series) {
         <div class="hero__sym mono">${sym}</div>
         <div>
           <div class="hero__ko">${ko}</div>
-          <div class="hero__en">${en} · LME 3M · USD/t</div>
+          <div class="hero__en">${en} · LME 3M ${price.settlement && mainPrice != null ? "정산" : "종가"} · USD/t</div>
         </div>
       </div>
     </div>
@@ -188,10 +206,10 @@ function renderHero(metal, latest, series) {
     </div>
     <div class="hero__spark" data-expand="${metal}">${sparkline(series, { height: 56, width: 320, strokeWidth: 1.5 })}</div>
     <div class="hero__ohlc mono">
-      <div><span class="lbl">시가 O</span><span data-copy="${tm.open ?? cash.open ?? ''}">$${fmt(tm.open ?? cash.open)}</span></div>
-      <div><span class="lbl">고가 H</span><span data-copy="${tm.high ?? cash.high ?? ''}">$${fmt(tm.high ?? cash.high)}</span></div>
-      <div><span class="lbl">저가 L</span><span data-copy="${tm.low ?? cash.low ?? ''}">$${fmt(tm.low ?? cash.low)}</span></div>
-      <div><span class="lbl">종가 C</span><span data-copy="${tm.close ?? cash.close ?? ''}">$${fmt(tm.close ?? cash.close)}</span></div>
+      <div><span class="lbl">시가 O</span><span data-copy="${tm.open ?? ''}">$${fmt(tm.open)}</span></div>
+      <div><span class="lbl">고가 H</span><span data-copy="${tm.high ?? ''}">$${fmt(tm.high)}</span></div>
+      <div><span class="lbl">저가 L</span><span data-copy="${tm.low ?? ''}">$${fmt(tm.low)}</span></div>
+      <div><span class="lbl">종가 C</span><span data-copy="${tm.close ?? ''}">$${fmt(tm.close)}</span></div>
     </div>
   </div>`;
 }
@@ -236,7 +254,7 @@ function renderMetalSection(metal, ts) {
   const sym = METALS[metal].symbol;
   if (!latest) return `<section class="metal-section" data-metal="${metal}" data-screen-label="${sym} ${ko}"></section>`;
 
-  const series = priceSeries(ts.data, 'close');
+  const series = priceSeries(ts.data);
   const invSer = invSeries(ts.data);
   const lme = latest.lme || {};
   const cash = lme.cash || {};
@@ -252,8 +270,11 @@ function renderMetalSection(metal, ts) {
   const cma = METALS[metal]?.current_month_avg || {};
   const mavgCash = cma.cash ?? null;
   const mavg3m = cma['3m'] ?? null;
-  const monthlyDeltaCash = mavgCash != null && sett.prev_monthly_avg?.cash != null ? (mavgCash - sett.prev_monthly_avg.cash) : null;
-  const monthlyDelta3m = mavg3m != null && sett.prev_monthly_avg?.['3m'] != null ? (mavg3m - sett.prev_monthly_avg['3m']) : null;
+  const previous = new Date(latest.date.slice(0, 7) + '-01T00:00:00Z');
+  previous.setUTCMonth(previous.getUTCMonth() - 1);
+  const prevAvg = METALS[metal].monthly_6m?.find(row => row.month === previous.toISOString().slice(0, 7));
+  const monthlyDeltaCash = mavgCash != null && prevAvg?.cash != null ? (mavgCash - prevAvg.cash) : null;
+  const monthlyDelta3m = mavg3m != null && prevAvg?.['3m'] != null ? (mavg3m - prevAvg['3m']) : null;
 
   const lmeBlock = `<div class="block">
     <div class="block__h">
@@ -263,10 +284,10 @@ function renderMetalSection(metal, ts) {
     <div class="kv-grid kv-grid--2">
       ${row('현금 Cash', '', cash.close, { dim: !hasCash, prefix: '$' })}
       ${row('3개월 3M', '', tm.close, { prefix: '$' })}
-      ${row('시가 Open', '', tm.open ?? cash.open, { dim: !hasCash && tm.open == null, prefix: '$' })}
-      ${row('고가 High', '', tm.high ?? cash.high, { prefix: '$' })}
-      ${row('저가 Low', '', tm.low ?? cash.low, { prefix: '$' })}
-      ${row('전일종가', 'prev close', tm.prev_close ?? cash.prev_close, { prefix: '$' })}
+      ${row('시가 Open', '', tm.open, { dim: !hasCash && tm.open == null, prefix: '$' })}
+      ${row('고가 High', '', tm.high, { prefix: '$' })}
+      ${row('저가 Low', '', tm.low, { prefix: '$' })}
+      ${row('전일종가', 'prev close', tm.prev_close, { prefix: '$' })}
       ${row('매수호가', 'bid', lme.bid)}
       ${row('매도호가', 'ask', lme.ask)}
     </div>
@@ -286,8 +307,8 @@ function renderMetalSection(metal, ts) {
       ${row('3M 정산', '3M settle', sett['3m'], { prefix: '$' })}
       ${row('당월평균 Cash', 'MTD avg cash', mavgCash, { dir: dirClass(monthlyDeltaCash), prefix: '$' })}
       ${row('당월평균 3M', 'MTD avg 3M', mavg3m, { dir: dirClass(monthlyDelta3m), prefix: '$' })}
-      ${row('전월평균 Cash', 'prev mo. cash', sett.prev_monthly_avg?.cash, { dim: true, prefix: '$' })}
-      ${row('전월평균 3M', 'prev mo. 3M', sett.prev_monthly_avg?.['3m'], { dim: true, prefix: '$' })}
+      ${row('전월평균 Cash', 'prev mo. cash', prevAvg?.cash, { dim: true, prefix: '$' })}
+      ${row('전월평균 3M', 'prev mo. 3M', prevAvg?.['3m'], { dim: true, prefix: '$' })}
     </div>
     ${renderMonthly6m(METALS[metal]?.monthly_6m)}
     <div class="forwards">
@@ -492,7 +513,7 @@ function renderNav(metals, minors) {
     const ts = metals[m];
     const latest = ts && ts.data && ts.data[0];
     const lme = (latest && latest.lme) || {};
-    const tm = lme['3m'] || lme.cash || {};
+    const tm = quote(latest);
     const close = tm.close;
     const change = tm.change;
     const pct = (change != null && tm.prev_close) ? (change / tm.prev_close * 100) : null;
@@ -501,7 +522,7 @@ function renderNav(metals, minors) {
       <span class="nav-pill__sym mono">${METALS[m].symbol}</span>
       <div class="nav-pill__col">
         <span class="nav-pill__price mono">$${fmt(close, close > 1000 ? 0 : 2)}</span>
-        <span class="nav-pill__pct mono ${dir}">${arrow(change)} ${pct == null ? '—' : fmtSigned(pct, 2) + '%'}</span>
+        <span class="nav-pill__pct mono ${dir}">${tm.settlement && close != null ? '3M 정산' : arrow(change) + ' ' + (pct == null ? '—' : fmtSigned(pct, 2) + '%')}</span>
       </div>
     </button>`;
   }).join('');
@@ -528,7 +549,6 @@ function renderNav(metals, minors) {
 }
 
 function renderHeader(latestDate, krwRate, krwSrc, unseen) {
-  const ts = new Date().toLocaleTimeString('en-GB', { hour12: false });
   return `<header class="app__header">
     <div class="app__head-l">
       <div class="brand">
@@ -538,7 +558,7 @@ function renderHeader(latestDate, krwRate, krwSrc, unseen) {
     </div>
     <div class="app__head-r mono">
       <span class="dot dot--live"></span>
-      <span class="head__ts">${esc(latestDate || '')} · ${ts}</span>
+      <span class="head__ts">${esc(latestDate || '')} · 마감</span>
       ${renderBell(unseen)}
       ${renderTweaksGear()}
     </div>
@@ -596,12 +616,12 @@ function openChart(label, series, opts = {}) {
       <div class="chart-overlay__head">
         <div>
           <div class="chart-overlay__title">${esc(label)}</div>
-          <div class="chart-overlay__sub">${esc(dates[0])} → ${esc(dates[dates.length-1])} · ${dates.length}일</div>
+          <div class="chart-overlay__sub">${esc(dates[0])} → ${esc(dates[dates.length-1])} · ${dates.length}일${series.some(p => p.settlement) ? " · 🟠 3M 정산" : ""}</div>
         </div>
         <button class="chart-overlay__close" aria-label="close">✕</button>
       </div>
       <div class="chart-overlay__readout">
-        <div><div class="lbl"><span data-readout="date">${esc(defaultRef.date)} → ${esc(latest.date)}</span></div><div class="val mono" data-readout="val">${fmtCcy(defaultRef.v)} → ${fmtCcy(latest.v)}</div></div>
+        <div><div class="lbl"><span data-readout="date">${esc(pointLabel(defaultRef))} → ${esc(pointLabel(latest))}</span></div><div class="val mono" data-readout="val">${fmtCcy(defaultRef.v)} → ${fmtCcy(latest.v)}</div></div>
         <div><div class="lbl"><span data-readout="dlbl">최신까지 변동 · vs latest</span></div><div class="val mono ${dirClass(initDelta)}" data-readout="delta">${fmtCcySigned(initDelta)} <span class="muted">(${fmtSigned(initDeltaPct, 2)}%)</span></div></div>
       </div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" height="200" style="touch-action:none">
@@ -615,6 +635,7 @@ function openChart(label, series, opts = {}) {
         }).join('')}
         <path d="${dArea}" fill="url(#exp-fill)"/>
         <path d="${dLine}" fill="none" stroke="${stroke}" stroke-width="1.5"/>
+        ${settlementDots(series, pts)}
         ${(() => {
           if (!opts.markers || !opts.markers.length) return '';
           const dateToIdx = new Map();
@@ -667,7 +688,7 @@ function openChart(label, series, opts = {}) {
     const [px, py] = pts[best];
     const d = latest.v - p.v;
     const dPct = p.v ? (d / p.v * 100) : 0;
-    readoutDate.textContent = `${p.date} → ${latest.date}`;
+    readoutDate.textContent = `${pointLabel(p)} → ${pointLabel(latest)}`;
     readoutVal.textContent = `${fmtCcy(p.v)} → ${fmtCcy(latest.v)}`;
     readoutDlbl.textContent = '이 날 → 최신';
     readoutDelta.classList.remove('up', 'down', 'flat');
@@ -681,7 +702,7 @@ function openChart(label, series, opts = {}) {
   }
   function onLeave() {
     hoverGroup.style.display = 'none';
-    readoutDate.textContent = `${defaultRef.date} → ${latest.date}`;
+    readoutDate.textContent = `${pointLabel(defaultRef)} → ${pointLabel(latest)}`;
     readoutVal.textContent = `${fmtCcy(defaultRef.v)} → ${fmtCcy(latest.v)}`;
     readoutDlbl.textContent = '최신까지 변동 · vs latest';
     readoutDelta.classList.remove('up', 'down', 'flat');
@@ -739,20 +760,20 @@ async function loadYear(metal, year) {
   try {
     const rows = await loadParquet(url);
     const entries = rows.map(unflatten).sort((a, b) => (a.date < b.date ? 1 : -1));
-    yearCache[key] = entries;
+    if (entries.length) yearCache[key] = entries;
     return entries;
   } catch {
-    return [];
+    return null;
   }
 }
 
 async function loadFullSeries(metal, manifest) {
   const years = (manifest?.metals?.[metal]?.years || []).slice().sort((a, b) => b - a);
-  if (!years.length) return [];
+
   const chunks = await Promise.all(years.map(y => loadYear(metal, y)));
-  const data = chunks.flat();
-  data.sort((a, b) => (a.date < b.date ? 1 : -1));
-  return data;
+  // Each annual chunk and the requested years are already newest first.
+  const data = chunks.filter(Boolean).flat();
+  return { data, missing: years.filter((_, i) => !chunks[i]?.length) };
 }
 
 async function loadAll() {
@@ -819,11 +840,11 @@ async function init() {
       ${MINOR_ORDER.map(m => renderMinorMetalSection(m, minors[m], MINOR_METALS[m])).join('')}
       <footer class="app__footer">
         <div class="mono">END · 데이터 끝</div>
-        <div class="lbl">Source: NH선물 · LME · SHFE · BOK · scrapmonster (minor) · GDELT/RSS (news) · 마감 기준</div>
+        <div class="lbl">Source: NH선물 · LME · SHFE · BOK · scrapmonster (minor) · 철강금속신문 (RSS) · 마감 기준</div>
         <div class="lbl">Format: Apache Parquet · ${manifest?.total_days || '—'}일 · ${manifest?.years?.[0] || '—'}~${manifest?.years?.[manifest.years.length - 1] || '—'}</div>
       </footer>
     </div>
-    ${tweaks.showNews ? renderDrawer(news, currentMetal, tweaks, seenAt) : ''}
+
     ${renderTweaksPanel(tweaks)}
   </div>`;
 
@@ -833,57 +854,31 @@ async function init() {
 
   bindLongPress(app);
 
-  // Drawer rerender helper (for filter changes when active metal changes)
-  const rerenderDrawer = () => {
-    if (!tweaks.showNews) return;
-    const oldDrawer = app.querySelector('#news-drawer');
-    const oldBackdrop = app.querySelector('#news-drawer-backdrop');
-    const wasOpen = oldDrawer?.classList.contains('is-open');
-    oldDrawer?.remove();
-    oldBackdrop?.remove();
-    app.insertAdjacentHTML('beforeend', renderDrawer(news, currentMetal, tweaks, lastSeenAt()));
-    bindDrawer(app, () => { markSeen(); refreshBell(); });
-    if (wasOpen) {
-      app.querySelector('#news-drawer')?.classList.add('is-open');
-      app.querySelector('#news-drawer-backdrop')?.classList.add('is-open');
-    }
-  };
-
   const refreshBell = () => {
-    const cnt = unseenCount(news, lastSeenAt());
-    const head = app.querySelector('.app__head-r');
-    const old = head.querySelector('#news-bell');
-    old?.remove();
-    head.insertAdjacentHTML('afterbegin', renderBell(cnt));
-    head.querySelector('#news-bell').addEventListener('click', () => {
-      const dr = app.querySelector('#news-drawer');
-      if (!dr) return;
-      const isOpen = dr.classList.contains('is-open');
-      if (isOpen) {
-        dr.classList.remove('is-open');
-        app.querySelector('#news-drawer-backdrop')?.classList.remove('is-open');
-      } else {
-        dr.classList.add('is-open');
-        app.querySelector('#news-drawer-backdrop')?.classList.add('is-open');
-        markSeen();
-        setTimeout(refreshBell, 300);
-      }
-    });
+    app.querySelector('#news-bell').outerHTML = renderBell(unseenCount(news, lastSeenAt()));
   };
 
-  // Bind drawer + tweaks
-  if (tweaks.showNews) bindDrawer(app, () => { markSeen(); refreshBell(); });
-  bindTweaks(app, tweaks, (newTweaks) => {
-    if (newTweaks.showNews && !app.querySelector('#news-drawer')) {
-      app.insertAdjacentHTML('beforeend', renderDrawer(news, currentMetal, newTweaks, lastSeenAt()));
-      bindDrawer(app, () => { markSeen(); refreshBell(); });
-    } else if (!newTweaks.showNews && app.querySelector('#news-drawer')) {
-      app.querySelector('#news-drawer')?.remove();
-      app.querySelector('#news-drawer-backdrop')?.remove();
-    } else {
-      rerenderDrawer();
-    }
+  let drawer;
+  const rerenderDrawer = (opening = false) => {
+    const old = app.querySelector('#news-drawer');
+    if (!opening && !old?.classList.contains('is-open')) return;
+    old?.remove();
+    app.querySelector('#news-drawer-backdrop')?.remove();
+    if (!tweaks.showNews) return;
+    const seen = lastSeenAt();
+    app.insertAdjacentHTML('beforeend', renderDrawer(news, currentMetal, tweaks, seen));
+    drawer = bindDrawer(app, news, currentMetal, tweaks, seen);
+    drawer.open();
+    markSeen();
+    refreshBell();
+  };
+
+  app.addEventListener('click', event => {
+    if (!event.target.closest('#news-bell')) return;
+    if (app.querySelector('#news-drawer.is-open')) drawer.close();
+    else rerenderDrawer(true);
   });
+  bindTweaks(app, tweaks, () => rerenderDrawer());
 
   nav.querySelectorAll('.nav-pill').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -922,18 +917,22 @@ async function init() {
       const latestData = metals[m]?.data;
       if (!latestData?.length) return;
       const reqId = ++chartReqId;
-      const quickSeries = priceSeries(latestData, 'close');
+      const quickSeries = priceSeries(latestData);
       const title = `${METALS[m].name_ko} · ${METALS[m].symbol} 3M`;
       const dates = quickSeries.map(p => p.date);
       const markers = chartMarkersFor(m, dates, news, events, tweaks);
       const overlay = openChart(title, quickSeries, { markers });
       if (overlay) overlay.dataset.reqId = String(reqId);
       const years = manifest?.metals?.[m]?.years || [];
-      if (years.length > 1) {
-        const full = await loadFullSeries(m, manifest);
+      if (years.length) {
+        const { data: full, missing } = await loadFullSeries(m, manifest);
         const cur = document.querySelector('.chart-overlay');
+        if (missing.length && overlay?.isConnected) {
+          overlay.querySelector('.chart-overlay__sub').textContent += ' · 일부 연도 누락 ' + missing.join(', ');
+          return;
+        }
         if (full.length > latestData.length && cur && cur.dataset.reqId === String(reqId)) {
-          const fullSeries = priceSeries(full, 'close', full.length);
+          const fullSeries = priceSeries(full, full.length);
           const fullDates = fullSeries.map(p => p.date);
           const fullMarkers = chartMarkersFor(m, fullDates, news, events, tweaks);
           cur.remove();
@@ -960,8 +959,8 @@ async function init() {
   // 5분 주기 뉴스 polling — 새 뉴스 들어오면 bell 갱신
   setInterval(async () => {
     try {
-      const fresh = await loadNews();
-      if (fresh.length !== news.length) {
+      const fresh = await loadNews(true);
+      if (JSON.stringify(fresh) !== JSON.stringify(news)) {
         news.length = 0;
         news.push(...fresh);
         refreshBell();

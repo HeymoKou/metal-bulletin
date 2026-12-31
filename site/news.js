@@ -24,7 +24,7 @@ export function saveTweaks(t) {
   try { localStorage.setItem(TWEAKS_KEY, JSON.stringify(t)); } catch {}
 }
 export function lastSeenAt() {
-  return localStorage.getItem(SEEN_KEY) || '';
+  try { return localStorage.getItem(SEEN_KEY) || ''; } catch { return ''; }
 }
 export function markSeen() {
   try { localStorage.setItem(SEEN_KEY, new Date().toISOString()); } catch {}
@@ -48,14 +48,16 @@ function dateToISO(v) {
 
 async function loadParquet(url) {
   const resp = await fetch(url, { cache: 'no-cache' });
-  if (!resp.ok) throw new Error(`fetch ${url}: ${resp.status}`);
+  if (!resp.ok) throw Object.assign(new Error(`fetch ${url}: ${resp.status}`), { status: resp.status });
   const buf = await resp.arrayBuffer();
   return await parquetReadObjects({ file: buf, compressors });
 }
 
 function thisYear() { return new Date().getFullYear(); }
 
-export async function loadNews() {
+const loadedYears = new Set();
+
+export async function loadNews(strict = false) {
   const years = [thisYear(), thisYear() - 1];
   const out = [];
   for (const y of years) {
@@ -64,6 +66,7 @@ export async function loadNews() {
       for (const r of rows) {
         out.push({
           date: dateToISO(r.date),
+          fetchedAt: r.fetched_at == null ? null : new Date(r.fetched_at).toISOString(),
           source: r.source,
           url: r.url,
           urlHash: r.url_hash,
@@ -77,11 +80,13 @@ export async function loadNews() {
           lang: r.lang,
         });
       }
+      loadedYears.add(y);
     } catch (e) {
-      // year file missing — skip silently
+      if (strict && (e.status !== 404 || loadedYears.has(y))) throw e;
     }
   }
-  out.sort((a, b) => a.date < b.date ? 1 : -1);
+  if (strict && !out.length) throw new Error('Empty news response');
+  out.sort((a, b) => b.date.localeCompare(a.date) || (b.fetchedAt || '').localeCompare(a.fetchedAt || ''));
   return out;
 }
 
@@ -118,9 +123,14 @@ export function filterForMetal(news, metal, tweaks) {
   });
 }
 
+function isUnread(item, seen) {
+  if (!seen) return true;
+  return item.fetchedAt ? Date.parse(item.fetchedAt) > Date.parse(seen) : item.date > seen.slice(0, 10);
+}
+
 export function unseenCount(news, lastSeen) {
   if (!lastSeen) return news.length;
-  return news.filter(n => n.date > lastSeen.slice(0, 10)).length;
+  return news.filter(n => isUnread(n, lastSeen)).length;
 }
 
 // Vertical line markers: combine inventory big-moves (from price series adjacent inventory)
@@ -151,7 +161,7 @@ export function chartMarkersFor(metal, dates, news, events, tweaks) {
   for (const ev of events) {
     if (ev.metal !== metal) continue;
     if (!inRange(ev.date)) continue;
-    if (ev.type === 'inventory_change' && Math.abs(ev.magnitude || 0) < (tweaks?.bigMoveTons ?? 0)) continue;
+    if (['inventory_change', 'lme_stock'].includes(ev.type) && Math.abs(ev.magnitude || 0) < (tweaks?.bigMoveTons ?? 0)) continue;
     out.push({
       date: ev.date,
       kind: 'event',
@@ -202,7 +212,7 @@ export function renderTweaksGear() {
 
 export function renderDrawer(news, currentMetal, tweaks, lastSeen) {
   const filtered = filterForMetal(news, currentMetal, tweaks);
-  const items = filtered.map(n => renderNewsRow(n, lastSeen)).join('');
+  const items = filtered.slice(0, 50).map(n => renderNewsRow(n, lastSeen)).join('');
   const metalLabel = currentMetal ? currentMetal.toUpperCase() : '전체';
   return `<aside class="news-drawer" id="news-drawer" aria-hidden="true">
     <div class="news-drawer__handle" aria-hidden="true"></div>
@@ -220,13 +230,14 @@ export function renderDrawer(news, currentMetal, tweaks, lastSeen) {
     </div>
     <div class="news-drawer__list">
       ${items || '<div class="news-drawer__empty">필터 결과 없음</div>'}
+      ${filtered.length > 50 ? '<button class="news-more">더 보기</button>' : ''}
     </div>
   </aside>
   <div class="news-drawer__backdrop" id="news-drawer-backdrop"></div>`;
 }
 
 function renderNewsRow(n, lastSeen) {
-  const isNew = lastSeen ? n.date > lastSeen.slice(0, 10) : true;
+  const isNew = lastSeen ? isUnread(n, lastSeen) : true;
   const sentClass = SENT_COLOR[String(n.sentiment)] || 'mute';
   const evIcon = EVENT_ICON[n.eventType] || '·';
   const dim = n.confidence < 0.6 ? 'is-dim' : '';
@@ -273,17 +284,27 @@ export function renderTweaksPanel(tweaks) {
 }
 
 // Open drawer (mobile bottom sheet swipe-down close support)
-export function bindDrawer(root, onMarkSeen) {
+export function bindDrawer(root, news, metal, tweaks, seen) {
   const drawer = root.querySelector('#news-drawer');
   const backdrop = root.querySelector('#news-drawer-backdrop');
   const closeBtn = root.querySelector('#news-drawer-close');
-  const bell = root.querySelector('#news-bell');
+  const more = drawer.querySelector('.news-more');
+  if (more) {
+    const rows = filterForMetal(news, metal, tweaks);
+    let offset = 50;
+    more.addEventListener('click', () => {
+      const page = rows.slice(offset, offset + 50);
+      more.insertAdjacentHTML('beforebegin', page.map(row => renderNewsRow(row, seen)).join(''));
+      offset += page.length;
+      if (offset >= rows.length) more.remove();
+    });
+  }
 
   const open = () => {
     drawer.classList.add('is-open');
     backdrop.classList.add('is-open');
     drawer.setAttribute('aria-hidden', 'false');
-    onMarkSeen?.();
+
   };
   const close = () => {
     drawer.classList.remove('is-open');
@@ -291,7 +312,7 @@ export function bindDrawer(root, onMarkSeen) {
     drawer.setAttribute('aria-hidden', 'true');
   };
 
-  bell?.addEventListener('click', () => drawer.classList.contains('is-open') ? close() : open());
+
   closeBtn?.addEventListener('click', close);
   backdrop?.addEventListener('click', close);
 

@@ -70,13 +70,25 @@ def download_pdf(session: requests.Session, url: str, dest: Path) -> bool:
     return False
 
 
-def existing_dates(data_dir: Path) -> set[str]:
-    return {f.stem for f in (data_dir / "daily").glob("*.json")}
+def existing_dates(data_dir: Path, dates: set[str] | None = None) -> set[str]:
+    from parser.parse import complete_prices
+
+    done = set()
+    daily_dir = data_dir / "daily"
+    paths = daily_dir.glob("*.json") if dates is None else (daily_dir / f"{day}.json" for day in dates)
+    for path in paths:
+        try:
+            daily = json.loads(path.read_text())
+            if daily.get("_source") != "westmetall" and daily.get("date") == path.stem and complete_prices(daily):
+                done.add(path.stem)
+        except (ValueError, TypeError, AttributeError, OSError):
+            continue
+    return done
 
 
 def run(mode: str, data_dir: Path, tmp_dir: Path, max_pages: int = 7):
     session = create_session()
-    done = existing_dates(data_dir)
+    done = set()
     downloaded = []
     # Pre-create tmp_dir so manifest.json write at end succeeds even when 0 PDFs
     # are downloaded (weekend/holiday/already-collected → empty list).
@@ -93,13 +105,13 @@ def run(mode: str, data_dir: Path, tmp_dir: Path, max_pages: int = 7):
             continue
         print(f"NH page {page_num}: {len(links)} bulletins, newest={max(x['date'] for x in links)}")
 
+        done.update(existing_dates(data_dir, {link["date"] for link in links} - done))
         for link in links:
             if link["date"] in done:
-                existing = data_dir / "daily" / f"{link['date']}.json"
-                if json.loads(existing.read_text()).get("_source") != "westmetall":
-                    continue
+                continue
             dest = tmp_dir / f"{link['date']}.pdf"
             if download_pdf(session, link["url"], dest):
+                done.add(link["date"])
                 downloaded.append({"date": link["date"], "path": str(dest)})
                 print(f"Downloaded: {link['date']}")
 

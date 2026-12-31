@@ -22,3 +22,16 @@ def test_parse_bok_response():
 def test_parse_bok_response_empty():
     rates = parse_bok_response({"StatisticSearch": {"row": []}})
     assert rates == []
+
+
+def test_key_never_logged(tmp_path, monkeypatch, capsys):
+    from exchange import fetch_krw
+
+    def fail(*args):
+        raise RuntimeError("url/secret-token/json")
+
+    monkeypatch.setattr(fetch_krw, "fetch_currency", fail)
+    fetch_krw.run(tmp_path, "")
+    assert not (tmp_path / "exchange.bok.json").exists()
+    fetch_krw.run(tmp_path, "secret-token")
+    assert "secret-token" not in capsys.readouterr().out

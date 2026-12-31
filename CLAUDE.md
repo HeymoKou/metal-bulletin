@@ -13,7 +13,7 @@
 PDF (NH선물) **OR** westmetall.com → daily JSON → Parquet (`data/series/{metal}/{year}.parquet` + `latest.parquet`) → 프론트 fetch
 - `data/manifest.json` = 단일 메타 소스 (광물 정보, 가용 연도, 마지막 갱신)
 - `data/raw/{year}.parquet` = daily JSON 아카이브 (재구축 입력), 2008~ 18년 시계열
-- `data/daily/` = 빌드 캐시, **gitignored**, raw에서 복원 가능 (`builder.load_dailies()`)
+- `data/daily/` = 빌드 캐시, **gitignored**, 빌드 시 raw와 날짜별로 병합 (`builder.load_dailies()`)
 
 ## LME 가격 출처 이중화 + KOMIS cross-validation
 - **Primary**: NH선물 PDF — full schema (lme cash/3m OHLC, bid/ask, OI, settlement, forwards, lme_settle, inventory breakdown, SHFE)
@@ -40,15 +40,15 @@ PDF (NH선물) **OR** westmetall.com → daily JSON → Parquet (`data/series/{m
 - `pages.yml` — site/ + data/ → Pages. push 트리거.
 
 ## 뉴스 파이프라인
-PDF 가격과 독립. 4단계: scrape → parse (dedupe+classify) → summarize (Gemini Flash batch) → build parquet.
+PDF 가격과 독립. 4단계: scrape → parse (dedupe+classify) → summarize (Gemini Flash + Groq) → build parquet.
 - 소스: snmnews 철강금속신문 (RSS) — CI에서 실제 작동
 - PPS 조달청 비축물자 주간리포트 (PDF→pdfplumber): code+test 보존, **CI 미사용** — 한국 gov 사이트가 모든 cloud IP 차단 (AWS us-east/tokyo/seoul 전부 `ConnectionResetError 104`). 2026-05-11 Lambda ap-northeast-2 (15.165.8.180) 직접 검증. 로컬 KR 가정 IP에서만 작동. `scripts/lambda_pps_test.py`에 stdlib-only 재현 코드.
 - 폐기된 소스: mining.com/moneytoday RSS, GDELT 2.0 API, 한국비철금속협회, KORES — 코드 삭제됨 (2026-05-18, git history에 보존). 헤드라인 오프토픽 다수 → snmnews만.
 - KOMIS deferred (뉴스용) — KOMIS 비철 LME CASH는 우리 sett_cash와 100% 중복 (2026-05-08 Ni 18890.0 일치 검증). data.go.kr 자체 Open API 없음. (가격 cross-validation 용도로는 활용 중 — 위 KOMIS 섹션 참조)
-- LLM provider 인터페이스 (`SummarizerProvider` Protocol) → 추후 groq/cerebras failover 확장 가능
+- LLM provider 인터페이스 (`SummarizerProvider` Protocol) → 누락 요약은 Groq로 재시도
 - 분류 1차 필터 (`parser/news/classify.py`) → 무관 헤드라인은 LLM 안 부름 (비용 절감)
 - 출력 스키마: `data/news/{year}.parquet` (date, source, url, url_hash, title, summary_ko, metals, sentiment, event_type, confidence, lang)
-- 이벤트 스키마: `data/events/{year}.parquet` (date, type, metal, magnitude, title, url, source) — LME stocks 일일 스냅샷 via westmetall
+- 이벤트 스키마: `data/events/{year}.parquet` (date, type, metal, magnitude, title, url, source) — 가격 빌드 후 거래일별 inv_change 기반 재생성
 - raw 아카이브 없음 (enriched parquet에 url+title 보존, 재요약 욕구 약해 제거)
 
 ## 보안 핀 (변경 시 갱신 필요)
@@ -91,8 +91,9 @@ NH PDF 정산가 테이블 11 cols. 2026-05-11 라벨 정정 + 소급 마이그�
 `builder.resolve_rate()`: BOK ECOS → PDF 내장 → None. 각 daily 엔트리 `krw.source` 추적.
 
 ## 테스트
-- `uv run pytest tests/` — 125 (Python, 가격/뉴스)
-- `npm run smoke` — 8 (JS Parquet 로드 + 스키마)
+- `uv run pytest tests/` — 가격·뉴스·배포 데이터 검증
+- `npm run smoke` — JS Parquet 로드 + 스키마
+- `npm test` — 화면 표시와 필터 회귀 테스트
 - `prek run --all-files` — lint gate (ruff F/I/B + 파일 위생). clone 후 `prek install` 1회 필요.
 
 ## 자주 쓰는 커맨드
@@ -101,12 +102,15 @@ NH PDF 정산가 테이블 11 cols. 2026-05-11 라벨 정정 + 소급 마이그�
 uv run python -m scraper.download --mode latest
 uv run python -m parser.parse --mode latest
 uv run python -m builder.build
+uv run python -m builder.events_build
+uv run python -m builder.news_manifest
 
-# 뉴스 파이프라인 (GEMINI_API_KEY 필요)
+# 뉴스 파이프라인 (GEMINI_API_KEY 또는 GROQ_API_KEY 필요)
 uv run python -m scraper.news.run
 uv run python -m parser.news.run
 uv run python -m summarizer.run
 uv run python -m builder.news_build
+uv run python -m builder.news_manifest
 
 gh run list --repo HeymoKou/metal-bulletin --limit 5
 ```
