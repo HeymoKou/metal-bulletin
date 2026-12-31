@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
@@ -352,6 +353,14 @@ def _augment_manifest_with_minor(manifest: dict, data_dir: Path) -> dict:
     return manifest
 
 
+def _monthly_mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    # Round decimal quotes once, including exact half cents such as 11986.775.
+    mean = sum(Decimal(str(value)) for value in values) / len(values)
+    return float(round(mean, 2))
+
+
 def _augment_manifest_with_monthly_6m(manifest: dict, dailies: list[dict]) -> dict:
     """Add per-metal monthly averages:
       - metals.{metal}.monthly_6m: last 6 COMPLETE months, desc.
@@ -412,23 +421,23 @@ def _augment_manifest_with_monthly_6m(manifest: dict, dailies: list[dict]) -> di
         rows = []
         for ym in months:
             data = per_month[ym]
-            cash_avg = sum(data["cash"]) / len(data["cash"]) if data["cash"] else None
-            m3_avg = sum(data["m3"]) / len(data["m3"]) if data["m3"] else None
+            cash_avg = _monthly_mean(data["cash"])
+            m3_avg = _monthly_mean(data["m3"])
             rows.append({
                 "month": ym,
-                "cash": round(cash_avg, 2) if cash_avg is not None else None,
-                "3m": round(m3_avg, 2) if m3_avg is not None else None,
+                "cash": cash_avg,
+                "3m": m3_avg,
                 "days": max(len(data["cash"]), len(data["m3"])),
             })
         manifest["metals"][metal]["monthly_6m"] = rows
 
         cur = current_by_metal.get(metal, {"cash": [], "m3": []})
-        cash_avg = sum(cur["cash"]) / len(cur["cash"]) if cur["cash"] else None
-        m3_avg = sum(cur["m3"]) / len(cur["m3"]) if cur["m3"] else None
+        cash_avg = _monthly_mean(cur["cash"])
+        m3_avg = _monthly_mean(cur["m3"])
         manifest["metals"][metal]["current_month_avg"] = {
             "month": latest_ym,
-            "cash": round(cash_avg, 2) if cash_avg is not None else None,
-            "3m": round(m3_avg, 2) if m3_avg is not None else None,
+            "cash": cash_avg,
+            "3m": m3_avg,
             "days": max(len(cur["cash"]), len(cur["m3"])),
         }
     return manifest

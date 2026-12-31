@@ -25,7 +25,7 @@ def test_lme_settle_column_for_copper_2026_05_08():
     """PDF col[6-7] = LME 정산가 (London 17:00) — stored as sett_lme_settle_*.
     Verify spot value preserved through rename migration.
     """
-    t = pq.read_table(DATA / "series" / "copper" / "latest.parquet").to_pandas()
+    t = pq.read_table(DATA / "series" / "copper" / "2026.parquet").to_pandas()
     row = t[t["date"] == "2026-05-08"].iloc[0]
     # The exact LME settle Cash value at London 17:00 for Cu 5/8
     assert row["sett_lme_settle_cash"] == pytest.approx(13515.39, abs=0.01)
@@ -36,10 +36,13 @@ def test_prev_month_avg_pinned_within_month():
     """sett_prev_mavg_cash should be constant within a month (previous month's mean
     doesn't change as days pass within the current month).
     """
-    t = pq.read_table(DATA / "series" / "copper" / "latest.parquet").to_pandas()
+    t = pq.read_table(DATA / "series" / "copper" / "2026.parquet").to_pandas()
     may = t[t["date"].str.startswith("2026-05") & t["sett_prev_mavg_cash"].notna()]
     assert len(may) >= 3
-    distinct = may["sett_prev_mavg_cash"].nunique()
+    # NH switches to the completed May average on the final trading day.
+    end = may["date"] == "2026-05-29"
+    assert may.loc[end, "sett_prev_mavg_cash"].item() == pytest.approx(13507.13)
+    distinct = may.loc[~end, "sett_prev_mavg_cash"].nunique()
     assert distinct == 1, (
         f"sett_prev_mavg_cash should be constant within May (April's mean), "
         f"got {distinct} distinct values"
