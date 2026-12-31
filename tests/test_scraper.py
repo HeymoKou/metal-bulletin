@@ -34,3 +34,21 @@ def test_extract_pdf_links_skips_weekly_and_valuation():
     for link in links:
         assert "Weekly" not in link["url"]
         assert "Valuation" not in link["url"]
+
+
+def test_retry_empty_listing_and_upgrade_only_fallback(tmp_path, monkeypatch):
+    from parser import parse
+    from scraper import download
+
+    daily = tmp_path / "daily"
+    daily.mkdir()
+    (daily / "2026-05-01.json").write_text('{"_source":"westmetall"}')
+    (daily / "2026-04-30.json").write_text('{}')
+    monkeypatch.setattr(download, "create_session", lambda: None)
+    monkeypatch.setattr(download, "fetch_page", lambda s, p, search=False: SAMPLE_HTML if search else "")
+    monkeypatch.setattr(download, "download_pdf", lambda s, url, dest: dest.write_bytes(b"%PDF-"))
+    monkeypatch.setattr(parse, "parse_pdf", lambda path: {"date": path.stem})
+    entries = download.run("latest", tmp_path, tmp_path)
+    assert [e["date"] for e in entries] == ["2026-05-01"]
+    parse.run("latest", tmp_path, tmp_path)
+    assert "westmetall" not in (daily / "2026-05-01.json").read_text()

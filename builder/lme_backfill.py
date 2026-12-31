@@ -83,7 +83,7 @@ def _by_date(histories: dict[str, list[LMEDailyPrice]]) -> dict[date, dict[str, 
     return by_date
 
 
-def backfill(daily_dir: Path = DAILY_DIR) -> int:
+def backfill(daily_dir: Path = DAILY_DIR, *, since: date | None = None) -> int:
     """Write synthetic JSONs for dates missing NH data. Returns count written.
 
     Skips LME holiday carry-overs (rows identical to prior trading day).
@@ -100,7 +100,7 @@ def backfill(daily_dir: Path = DAILY_DIR) -> int:
     written = 0
     skipped_holiday = 0
     for d, per_metal in sorted(by_date.items()):
-        if d in existing:
+        if d in existing or (since and d < since):
             continue
         if len(per_metal) < 6:
             logger.debug("skip %s — only %d metals available (need 6)", d, len(per_metal))
@@ -250,10 +250,11 @@ def main():
     ap.add_argument("--max-dates", type=int, default=None, help="validate: cap dates checked")
     ap.add_argument("--date", type=str, default=None, help="fallback: explicit KST date YYYY-MM-DD")
     ap.add_argument("--daily-dir", type=Path, default=DAILY_DIR)
+    ap.add_argument("--since", type=date.fromisoformat, help="backfill: earliest date inclusive")
     args = ap.parse_args()
 
     if args.mode == "backfill":
-        backfill(args.daily_dir)
+        backfill(args.daily_dir, since=args.since)
     elif args.mode == "validate":
         result = validate(args.daily_dir, max_dates=args.max_dates)
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))

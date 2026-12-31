@@ -148,7 +148,7 @@ def run(mode: str, data_dir: Path, tmp_dir: Path):
             data = parse_pdf(pdf_path)
             actual_date = data["date"]
             out_path = daily_dir / f"{actual_date}.json"
-            if out_path.exists():
+            if out_path.exists() and json.loads(out_path.read_text()).get("_source") != "westmetall":
                 continue
             out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2))
             parsed += 1

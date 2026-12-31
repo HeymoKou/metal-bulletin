@@ -168,3 +168,14 @@ def test_fallback_skips_when_nh_present(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("builder.lme_backfill._load_all_histories", lambda: {})
     used = fallback_today(today=today, daily_dir=daily)
     assert used is False
+
+
+def test_backfill_recovers_delayed_rows_within_window(tmp_path, monkeypatch):
+    histories = {
+        m: [_wm(date(2026, 12, d), m, 1000 + d, 1010, 100) for d in (29, 30)]
+        for m in ["copper", "aluminum", "zinc", "nickel", "lead", "tin"]
+    }
+    monkeypatch.setattr("builder.lme_backfill._load_all_histories", lambda: histories)
+    assert backfill(tmp_path, since=date(2026, 12, 30)) == 1
+    assert (tmp_path / "2026-12-30.json").exists()
+    assert not (tmp_path / "2026-12-29.json").exists()

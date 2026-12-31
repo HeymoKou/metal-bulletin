@@ -53,6 +53,7 @@ jobs:
           "
 
       - name: Download latest PDF
+        continue-on-error: true  # Allow westmetall recovery during NH outages
         if: steps.gate.outputs.skip != 'true'
         run: uv run python -m scraper.download --mode latest --data-dir data --tmp-dir tmp/pdfs
 
@@ -60,11 +61,11 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: uv run python -m parser.parse --mode latest --data-dir data --tmp-dir tmp/pdfs
 
-      - name: LME fallback via westmetall (when NH PDF missing — KR holiday cover)
+      - name: Recover missing trading days via westmetall
         if: steps.gate.outputs.skip != 'true'
         run: |
-          KST_TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
-          uv run python -m builder.lme_backfill --mode fallback --date "$KST_TODAY"
+          SINCE=$(TZ=Asia/Seoul date -d '45 days ago' +%F)
+          uv run python -m builder.lme_backfill --mode backfill --since "$SINCE"
 
       - name: Fetch BOK ECOS exchange rates
         if: steps.gate.outputs.skip != 'true'
@@ -105,4 +106,13 @@ jobs:
           else
             git commit -m "data: $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST"
             git push
+          fi
+
+
+      - name: Detect stale metal prices
+        run: |
+          LATEST=$(python3 -c "import json; print(json.load(open('data/manifest.json'))['last_updated'])")
+          if [[ "$LATEST" < "$(TZ=Asia/Seoul date -d '5 days ago' +%F)" ]]; then
+            echo "::error::Metal prices stale since $LATEST. Check NH and westmetall logs."
+            exit 1
           fi

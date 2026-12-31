@@ -41,30 +41,32 @@ def create_session() -> requests.Session:
                       "AppleWebKit/537.36 (KHTML, like Gecko) "
                       "Chrome/120.0.0.0 Safari/537.36"
     })
-    session.get(BASE_URL)
-    session.get(CONTENT_URL)
+    session.get(BASE_URL, timeout=20)
+    session.get(CONTENT_URL, timeout=20)
     return session
 
 
-def fetch_page(session: requests.Session, page: int) -> str:
-    if page == 1:
-        resp = session.get(CONTENT_URL)
+def fetch_page(session: requests.Session, page: int, *, search: bool = False) -> str:
+    if page == 1 and not search:
+        resp = session.get(CONTENT_URL, timeout=20)
     else:
         resp = session.post(SEARCH_URL, data={
             "bbsId": BBS_ID,
             "pageIndex": str(page),
             "url": "content/research/KR_interestRate",
-        })
+        }, timeout=20)
+    print(f"NH page {page}: HTTP {resp.status_code}, {len(resp.content)} bytes")
     return resp.text
 
 
 def download_pdf(session: requests.Session, url: str, dest: Path) -> bool:
     full_url = f"{BASE_URL}{url}" if url.startswith("/") else url
-    resp = session.get(full_url)
-    if resp.status_code == 200 and len(resp.content) > 0:
+    resp = session.get(full_url, timeout=30)
+    if resp.status_code == 200 and resp.content.startswith(b"%PDF-"):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(resp.content)
         return True
+    print(f"::warning::NH {dest.name}: HTTP {resp.status_code}, invalid PDF")
     return False
 
 
@@ -84,12 +86,18 @@ def run(mode: str, data_dir: Path, tmp_dir: Path, max_pages: int = 7):
     for page_num in pages:
         html = fetch_page(session, page_num)
         links = extract_pdf_links(html)
+        if page_num == 1 and not links:
+            links = extract_pdf_links(fetch_page(session, page_num, search=True))
         if not links:
+            print(f"::warning::NH page {page_num}: no bulletin links")
             continue
+        print(f"NH page {page_num}: {len(links)} bulletins, newest={max(x['date'] for x in links)}")
 
         for link in links:
             if link["date"] in done:
-                continue
+                existing = data_dir / "daily" / f"{link['date']}.json"
+                if json.loads(existing.read_text()).get("_source") != "westmetall":
+                    continue
             dest = tmp_dir / f"{link['date']}.pdf"
             if download_pdf(session, link["url"], dest):
                 downloaded.append({"date": link["date"], "path": str(dest)})
