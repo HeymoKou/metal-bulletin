@@ -85,10 +85,10 @@ export function bindExcel(app, metals, latest, loadYear) {
     <strong>엑셀 다운로드</strong>
     <fieldset>
       <legend>데이터 기간</legend>
-      <label><input type="radio" name="months" value="0">전체기간</label>
+      <label><input type="radio" name="months" value="0" checked>전체기간</label>
       <label><input type="radio" name="months" value="3">최근 3개월</label>
       <label><input type="radio" name="months" value="6">최근 6개월</label>
-      <label><input type="radio" name="months" value="12" checked>최근 1년</label>
+      <label><input type="radio" name="months" value="12">최근 1년</label>
     </fieldset>
     <fieldset>
       <legend>취합 기간</legend>
